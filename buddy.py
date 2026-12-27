@@ -79,7 +79,8 @@ def build_trigger(mode, text, now, chat=()):
 
 def compose(trigger, config):
     model = config.get("model")
-    instructions = (HERE / "BUDDY.md").read_text().replace("{NAME}", config["name"])
+    import improve
+    instructions = (HERE / "BUDDY.md").read_text().replace("{NAME}", config["name"]) + improve.guidance()
     # The model's only tools come from tools_server.py. Environment variables are
     # passed through so a test run on a copy of the notes stays on that copy.
     env = {k: os.environ[k] for k in ("BUDDY_RECORD", "BUDDY_DB", "BUDDY_STATE") if k in os.environ}

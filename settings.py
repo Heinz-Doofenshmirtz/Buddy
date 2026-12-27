@@ -18,6 +18,7 @@ DEFAULTS = {
     "quiet_hours": ["22:30", "07:00"],   # no heads-ups between these times
     "max_calls_per_day": 40,    # cap on model calls, so a loop cannot run up a bill
     "day_starts": "04:00",      # before this time it still counts as the previous day (late nights)
+    "feedback_after_minutes": 5,    # how long after its last reply buddy asks for a rating; 0 turns asking off
     "whisper_model": "small",   # speech-to-text model for videos: tiny, base, small, medium (bigger = slower, better)
     "cookies_from_browser": None,   # e.g. "chrome" or "safari": lets video downloads use your logged-in session
     "model": None,              # model alias for the claude CLI; None uses its default

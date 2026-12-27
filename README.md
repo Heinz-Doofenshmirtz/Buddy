@@ -59,6 +59,7 @@ Three ideas hold it together:
 |---|---|
 | `memory.py` | Retrieval. One local SQLite database for every source: documents, chunks, and a full-text index ranked by BM25. Adding is incremental, so re-running on a large export only touches what changed. Vector search comes next. |
 | `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
+| `improve.py` | Learning from your ratings. After a conversation goes quiet buddy asks for a score out of 5 and what to do differently. One small model call with no tools turns that into two lists: the tasks you ask for repeatedly (with how to do each well) and short rules. Both are added to the instructions on later messages. |
 | `ingest.py` | Turns a link into a searchable note: articles, YouTube videos, Instagram reels, X posts, PDFs. Videos become transcripts: captions when YouTube has them, otherwise the audio is downloaded (yt-dlp) and transcribed on your machine (Whisper). One extractor per source, all returning the same shape. |
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
 | `calendar_sync.py` | Copies events from a private iCal link into the day files. |
@@ -131,6 +132,9 @@ to the evening it answers.
 ## Talking to it
 
 - Any text: it answers from your day files and notes.
+- A rating: a few minutes after its last reply buddy asks "How did I do?".
+  Answer `4`, or `2 too long, lead with the answer`, or `/skip`. `/lessons`
+  shows what it has learned and `/forget 3` drops a rule.
 - A link: it saves the page, post or PDF into `saved/`. A YouTube video or
   Instagram reel is saved as its transcript, plus the caption for a reel.
 - At night it asks how the day went; answer in your own words and it files

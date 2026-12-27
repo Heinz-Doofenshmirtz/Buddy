@@ -17,5 +17,6 @@
   "imessage_handle": null,
   "day_starts": "04:00",
   "whisper_model": "small",
-  "cookies_from_browser": null
+  "cookies_from_browser": null,
+  "feedback_after_minutes": 5
 }

@@ -10,6 +10,7 @@ to add: write one function and list it in `extract`.
     article    the readable text of a web page
     youtube    the video's captions, or its speech transcribed here if it has none
     instagram  a reel's caption plus its speech, transcribed here
+    tiktok     the same as a reel
     x          the text of a post
     pdf        the text of the document
 
@@ -57,6 +58,8 @@ def kind_of(url):
         return "x"
     if host.endswith("instagram.com"):
         return "instagram"
+    if host.endswith("tiktok.com"):
+        return "tiktok"
     if urllib.parse.urlparse(url).path.lower().endswith(".pdf"):
         return "pdf"
     return "article"
@@ -196,7 +199,8 @@ def from_instagram(url):
     return f"Reel by {who}: {first_words}", text
 
 
-extract = {"article": from_article, "youtube": from_youtube, "x": from_x, "pdf": from_pdf, "instagram": from_instagram}
+extract = {"article": from_article, "youtube": from_youtube, "x": from_x, "pdf": from_pdf, "instagram": from_instagram,
+           "tiktok": from_instagram}   # same route: caption plus transcribed speech
 
 
 # ---------- save ----------

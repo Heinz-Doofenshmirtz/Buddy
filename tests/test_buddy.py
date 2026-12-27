@@ -198,5 +198,43 @@ class Links(BuddyCase):
         self.assertEqual(daemon.links_in("(read https://example.com/a)"), ["https://example.com/a"])
 
 
+class Improve(unittest.TestCase):
+    def setUp(self):
+        import improve
+        self.improve = improve
+        improve.LEARNED.unlink(missing_ok=True)
+        improve.FEEDBACK.unlink(missing_ok=True)
+
+    def test_a_rating_is_a_number_from_1_to_5_with_optional_words(self):
+        parse = self.improve.parse_rating
+        self.assertEqual(parse("4"), (4, ""))
+        self.assertEqual(parse("2 too long, lead with the answer"), (2, "too long, lead with the answer"))
+        self.assertEqual(parse("5/5 perfect"), (5, "perfect"))
+        for not_a_rating in ("what's on today?", "6", "10 things to do", "3:30 call mom", "45 minutes"):
+            self.assertIsNone(parse(not_a_rating), not_a_rating)
+
+    def test_learning_counts_tasks_and_keeps_lessons_within_the_limit(self):
+        improve = self.improve
+        answers = iter([
+            {"task": "Plan tomorrow", "how": "Read the list back.", "add_lessons": ["Lead with the answer."], "remove_lessons": [], "reply": "Shorter from now on."},
+            {"task": "plan tomorrow", "how": "Read the list back, timed items first.", "add_lessons": ["lead with the answer."], "remove_lessons": [], "reply": "ok"},
+            {"task": None, "how": "", "add_lessons": [f"rule {i}" for i in range(20)], "remove_lessons": [1], "reply": "ok"},
+        ])
+        chat = [{"who": "me", "text": "plan tomorrow"}, {"who": "buddy", "text": "Done."}]
+        reply, _ = improve.learn(chat, 2, "too long", {}, model=lambda prompt, config: (next(answers), 0.0))
+        self.assertEqual(reply, "Shorter from now on.")
+        improve.learn(chat, 5, "", {}, model=lambda prompt, config: (next(answers), 0.0))
+        learned = improve.load()
+        self.assertEqual([(t["name"], t["count"], t["ratings"]) for t in learned["tasks"]], [("plan tomorrow", 2, [2, 5])])
+        self.assertEqual(len(learned["lessons"]), 1)            # the repeated lesson was not added twice
+        self.assertIn("timed items first", improve.guidance())
+        improve.learn(chat, 1, "", {}, model=lambda prompt, config: (next(answers), 0.0))
+        learned = improve.load()
+        self.assertEqual(len(learned["lessons"]), improve.MAX_LESSONS)
+        self.assertNotIn("Lead with the answer.", [l["text"] for l in learned["lessons"]])   # removed by number
+        self.assertEqual(learned["tasks"][0]["count"], 2)       # small talk is not counted as a task
+        self.assertIn("Forgotten", improve.forget(1))
+
+
 if __name__ == "__main__":
     unittest.main()

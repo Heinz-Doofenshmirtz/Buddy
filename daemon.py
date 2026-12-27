@@ -21,12 +21,14 @@ import traceback
 
 import buddy
 import day as dayfile
+import improve
 import settings
 import telegram
 
 STATE = settings.state_dir()
 FIRED = STATE / "fired.json"      # scheduled items already sent, so each fires once
 OFFSET = STATE / "offset.json"    # the last Telegram update handled
+TALK = STATE / "conversation.json"   # the conversation in progress, until it has been rated or dropped
 URL = re.compile(r"https?://\S+")
 LATE_WINDOW = dt.timedelta(hours=4)   # a morning or evening text still goes out this long after its time
 
@@ -85,10 +87,71 @@ def ask_model(mode, text, config, now):
     return message
 
 
+# ---------- ratings ----------
+
+def rate(text, talk, config, now):
+    """Handle an answer to "How did I do?". Returns True when the message was that answer."""
+    if text.strip() == "/skip":
+        TALK.unlink(missing_ok=True)
+        telegram.send("Skipped.", config)
+        return True
+    rating = improve.parse_rating(text)
+    if not rating:
+        return False
+    TALK.unlink(missing_ok=True)
+    rows = buddy.read_jsonl(STATE / talk["chat"])[talk["from"]:talk["to"]]
+    if buddy.calls_today(now) >= config["max_calls_per_day"]:
+        telegram.send(f"Noted: {rating[0]}/5. I've hit today's model limit, so I couldn't learn from it.", config)
+        return True
+    telegram.typing(config)
+    try:
+        reply, cost = improve.learn(rows, rating[0], rating[1], config, now)
+    except Exception as e:
+        log(f"learn failed: {e!r}")
+        telegram.send(f"Noted: {rating[0]}/5. I couldn't work out what to change; the log has the details.", config)
+        return True
+    buddy.append_jsonl(buddy.RUNS, {"at": f"{now:%Y-%m-%d %H:%M}", "mode": "learn", "dry_run": False, "cost_usd": cost})
+    log(f"learn: ${cost:.3f}" if cost is not None else "learn")
+    telegram.send(f"Noted: {rating[0]}/5. {reply}", config)
+    return True
+
+
+def ask_for_rating(config, now):
+    """Once a conversation has gone quiet, ask how it went. Plain code: no model call."""
+    minutes = config.get("feedback_after_minutes") or 0
+    talk = load(TALK, None)
+    if not minutes or not talk or talk.get("asked") or "last_reply" not in talk:
+        return
+    quiet_for = now - dt.datetime.fromisoformat(talk["last_reply"])
+    if quiet_for > dt.timedelta(hours=3):
+        TALK.unlink(missing_ok=True)   # too long ago to ask about
+    elif quiet_for >= dt.timedelta(minutes=minutes) and not quiet(now, config):
+        talk["to"] = len(buddy.read_jsonl(STATE / talk["chat"]))
+        telegram.send(improve.ASK, config)
+        talk["asked"] = True
+        save(TALK, talk)
+
+
 # ---------- incoming messages ----------
 
 def handle(text, config):
     now = dt.datetime.now()
+    talk = load(TALK, None)
+    if talk and talk.get("asked"):
+        if rate(text, talk, config, now):
+            return
+        TALK.unlink(missing_ok=True)   # they moved on without rating: this message starts a new conversation
+        talk = None
+    if text.strip() == "/lessons":
+        telegram.send(improve.show(), config)
+        return
+    forget = re.fullmatch(r"/forget\s+(\d+)", text.strip())
+    if forget:
+        telegram.send(improve.forget(int(forget.group(1))), config)
+        return
+    if not talk:
+        talk = {"chat": chat_path(now).name, "from": len(buddy.read_jsonl(chat_path(now)))}
+        save(TALK, talk)
     remember("me", text, now)
     if text.strip() in ("/good", "/bad"):
         rows = buddy.read_jsonl(buddy.SENT)
@@ -116,6 +179,8 @@ def handle(text, config):
     if urls and len(rest.split()) < 3:
         return   # just a link: saving it was the whole request
     say(ask_model("reply", text, config, now), config, now)
+    talk["last_reply"] = dt.datetime.now().isoformat(timespec="seconds")   # the quiet period starts here
+    save(TALK, talk)
 
 
 # ---------- the clock ----------
@@ -180,6 +245,8 @@ def tick(config, now=None):
         if start - lead <= now < start and not quiet(now, config) and due(key):
             say(ask_model("headsup", f"{when:%H:%M} {label} ({kind})", config, now), config, now)
             mark(key)
+
+    ask_for_rating(config, now)
 
     evening = at(midnight, config["evening_time"])
     if evening <= now < evening + LATE_WINDOW and due(f"evening:{today}"):
