@@ -166,9 +166,16 @@ def _pdf(path):
     return "\n\n".join((page.extract_text() or "") for page in pypdf.PdfReader(str(path)).pages)
 
 
+def strip_html(text):
+    """HTML to readable text: scripts and styles dropped, tags removed, line breaks kept."""
+    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", text)
+    text = re.sub(r"(?i)<(br|/p|/div|/tr|/li|/h\d)\b[^>]*>", "\n", text)
+    text = html.unescape(re.sub(r"<[^>]+>", " ", text))
+    return re.sub(r"[ \t]+", " ", text)
+
+
 def _html(path):
-    text = re.sub(r"(?is)<(script|style).*?</\1>", " ", path.read_text(errors="replace"))
-    return html.unescape(re.sub(r"<[^>]+>", " ", text))
+    return strip_html(path.read_text(errors="replace"))
 
 
 def _plain(path):
@@ -209,4 +216,10 @@ def files(folder, source="files", report=None):
         }
 
 
-ADAPTERS = {"me": me, "chatgpt": chatgpt, "files": files}
+def takeout(folder):
+    """A Google Takeout export. Its readers live in takeout.py, one per Google product."""
+    import takeout as google_takeout   # imported here because takeout.py imports this module
+    yield from google_takeout.documents(folder)
+
+
+ADAPTERS = {"me": me, "chatgpt": chatgpt, "files": files, "takeout": takeout}

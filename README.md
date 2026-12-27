@@ -59,7 +59,7 @@ tools: `search`, and four day-file writes.
           ▼                        ▼
    state/memory.db          notes/days/YYYY-MM-DD.md
           ▲
-   adapters.py ◄── notes · saved/ links · ChatGPT export · document folders
+   adapters.py ◄── notes · saved/ links · ChatGPT export · Google Takeout · document folders
 ```
 
 The notes folder is plain markdown. `days/` holds one file per day (calendar,
@@ -82,6 +82,9 @@ is read through search, never whole.
 | Resurfacing | The morning text can bring back something you saved long ago that matches today | `buddy.py` |
 | Voice messages | Speak instead of typing; transcribed on your machine | `daemon.py`, `ingest.py` |
 | Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
+| Google Takeout | Unpacks the export and reads mail, Keep, calendar, activity, Chrome, YouTube, tasks and Drive | `takeout.py` |
+| Search by meaning | Hybrid search: words (BM25) and vectors, merged by rank | `vectors.py`, `memory.py` |
+| Measuring search | Scores each search mode on your own list of questions | `evaluate.py` |
 
 ### Dependencies
 
@@ -97,6 +100,7 @@ is read through search, never whole.
 | `ffmpeg` (system) | Decoding audio |
 | `tesseract` (system, optional) | Reading text inside images |
 | SQLite FTS5 (in Python) | The search index |
+| `onnxruntime`, `tokenizers`, `huggingface-hub`, `numpy` | Running the embedding model (bge-small-en-v1.5) on your machine |
 
 Telegram, the tool server and the search use nothing beyond Python's standard
 library.
@@ -114,7 +118,10 @@ Three ideas hold it together:
 
 | File | What it does |
 |---|---|
-| `memory.py` | Retrieval. One local SQLite database for every source: documents, chunks, and a full-text index ranked by BM25. Adding is incremental, so re-running on a large export only touches what changed. Vector search comes next. |
+| `memory.py` | Retrieval. One local SQLite database for every source: documents, chunks, a full-text index ranked by BM25, and a vector per chunk. Search is hybrid: both rankings merged by reciprocal rank fusion. Adding is incremental, so re-running on a large export only touches what changed. |
+| `vectors.py` | Search by meaning. Embeds chunks with a small local model, scores a question against every vector, and holds the rank-fusion function. |
+| `takeout.py` | Google Takeout. `prepare` unpacks the archives, `inventory` shows what arrived, and one reader per Google product turns it into documents. |
+| `evaluate.py` | Runs a list of questions with known answers through each search mode and prints hit@1, recall@5 and MRR@10. |
 | `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
 | `improve.py` | Learning from your ratings. After a conversation goes quiet buddy asks for a score out of 5 and what to do differently. One small model call with no tools turns that into two lists: the tasks you ask for repeatedly (with how to do each well) and short rules. Both are added to the instructions on later messages. |
 | `ingest.py` | Turns a link into a searchable note: articles, YouTube videos, Instagram reels, X posts, PDFs. Videos become transcripts: captions when YouTube has them, otherwise the audio is downloaded (yt-dlp) and transcribed on your machine (Whisper). One extractor per source, all returning the same shape. |
@@ -158,9 +165,27 @@ Run it:
 Add more sources to the same database:
 
     python3 memory.py add chatgpt ~/Me/exports/chatgpt        # folder holding conversations.json
-    python3 memory.py add files ~/Me/exports/google/Takeout/Drive --source google-drive
+    python3 memory.py add files ~/Documents/papers --source papers
     python3 memory.py stats
     python3 memory.py search "what did I think about X" --source chatgpt
+
+A Google Takeout export (takeout.google.com) has its own three steps:
+
+    python3 takeout.py prepare ~/Downloads             # unpack takeout-*.zip into <notes>/exports/google
+    python3 takeout.py inventory                       # what arrived, and what will and will not be read
+    python3 memory.py add takeout ~/Me/exports/google  # index it
+
+Mail is read as one document per conversation, without quoted replies, and
+without anything Gmail filed as promotions, social, updates, forums, spam or
+trash. Photos, videos and contacts are not read.
+
+Search by meaning is off until chunks have vectors. The first run downloads
+the model (133 MB) and embeds about 20 chunks a second on a laptop; later runs
+only embed what is new:
+
+    python3 memory.py embed
+    python3 memory.py search "what am I aiming for" --mode hybrid   # or bm25, vector
+    python3 evaluate.py --show-misses                  # needs state/eval.jsonl; see eval.example.jsonl
 
 Raw exports go in an `exports/` folder inside your notes folder. The notes
 adapter skips that folder; each export is read by its own adapter instead.
@@ -220,7 +245,11 @@ Text sent to the model goes through your own Claude Code login.
 
 - It runs only while the machine is awake. A morning text missed by up to four
   hours is sent when the machine wakes.
-- Search matches words, not meaning.
+- Search matches words only, until `memory.py embed` has been run; chunks added
+  after that are found by words until it is run again.
+- The Takeout readers follow Google's documented formats and are tested on
+  hand-built examples. Run `takeout.py inventory` on a real export to see what
+  each product folder holds before indexing it.
 - Transcribing a video needs `ffmpeg` installed, downloads a speech model on
   first use (about 500 MB for the default `small`), and takes roughly a tenth
   of the video's length. Videos over three hours are refused. Private or

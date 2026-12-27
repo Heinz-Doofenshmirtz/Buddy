@@ -1,0 +1,3 @@
+{"query": "when is the call with Dana", "expect": ["days/2026-12-27.md"]}
+{"query": "what did I decide about the deck", "expect": ["projects/deck"]}
+{"query": "that article about sleep and memory", "expect": ["saved/2026-11-02-sleep"]}

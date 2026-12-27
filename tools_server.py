@@ -23,10 +23,10 @@ TOOLS = [
         "inputSchema": {
             "type": "object",
             "properties": {
-                "query": {"type": "string", "description": "Words to look for. Matching is by word, not by meaning."},
+                "query": {"type": "string", "description": "What to look for, in a few words or a short question."},
                 "k": {"type": "integer", "description": "How many passages to return (default 5, at most 10)."},
                 "since": {"type": "string", "description": "Only material dated on or after YYYY-MM-DD."},
-                "source": {"type": "string", "description": "Only this source: me, saved, chatgpt, google-drive."},
+                "source": {"type": "string", "description": "Only this source: me, saved, chatgpt, google-mail, google-keep, google-calendar, google-activity, google-chrome, google-youtube, google-tasks, google-drive."},
             },
             "required": ["query"],
         },

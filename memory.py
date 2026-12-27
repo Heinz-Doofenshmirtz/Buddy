@@ -3,7 +3,9 @@
 
     python3 memory.py add me                          # the notes folder (also happens by itself)
     python3 memory.py add chatgpt ~/Me/exports/chatgpt # a ChatGPT export
-    python3 memory.py add files ~/Me/exports/google/Takeout/Drive --source google-drive
+    python3 memory.py add takeout ~/Me/exports/google  # a Google Takeout export (see takeout.py)
+    python3 memory.py add files ~/Documents/papers --source papers
+    python3 memory.py embed                            # give new chunks a vector, for search by meaning
     python3 memory.py search "what is a good life" --source chatgpt -k 5
     python3 memory.py search "internship offer" --since 2026-11-01
     python3 memory.py stats
@@ -15,6 +17,11 @@ How it works:
 3. INDEX   chunks go into SQLite's full-text engine (FTS5). A search scores
            every chunk with BM25: a chunk ranks higher when it contains the
            query's rarer words, more often, in less text.
+4. EMBED   optionally, each chunk also gets a vector (vectors.py), so a search
+           can match by meaning when the words differ.
+5. SEARCH  hybrid: the BM25 ranking and the vector ranking are merged by rank
+           (reciprocal rank fusion). Words catch names, codes and exact phrases;
+           vectors catch paraphrase. Until `embed` has been run, search is BM25 alone.
 
 Adding is incremental. Each document's text is hashed; a document that has not
 changed since last time is skipped, so re-running on a huge export is cheap.
@@ -24,11 +31,12 @@ The database:
     documents   one row per note, conversation or file: source, title, date, link, hash
     chunks      one row per piece: which document, its position, its heading
     chunks_fts  the searchable text of each chunk (same row number as chunks)
+    embeddings  the vector of each chunk that has one (same row number as chunks)
 
-What is missing on purpose (next steps): vector search for matches by meaning
-instead of by exact word, then a reranker, then a test set to measure both.
-A chunk keeps its row number until its document changes, so an embeddings
-table can sit beside the chunks and be refreshed for changed documents only.
+A chunk keeps its row number until its document changes, so vectors are
+computed once and refreshed for changed documents only. evaluate.py measures
+BM25, vector and hybrid search against a list of questions with known answers.
+Next step: a reranker over the fused top results.
 """
 import argparse
 import hashlib
@@ -45,6 +53,8 @@ DB = pathlib.Path(os.environ.get("BUDDY_DB") or settings.state_dir() / "memory.d
 MAX_K = 20               # most results one search may return
 MAX_CHARS = 900          # upper size of one chunk
 PER_DOCUMENT = 2         # at most this many chunks of one document in a result list
+CANDIDATES = 8           # each ranking supplies k * CANDIDATES chunks before they are merged and trimmed
+FUSION_WEIGHTS = [float(w) for w in os.environ.get("BUDDY_FUSION", "1,1").split(",")]   # words, meaning
 
 STOPWORDS = set("""a an and are as at be but by for from has have he how i if in is it its me my
 of on or she so that the their them they this to was we were what when where which who why will
@@ -59,6 +69,7 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_doc ON chunks(doc_id);
 CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5(text, heading, title, tokenize='porter unicode61');
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS embeddings (chunk_id INTEGER PRIMARY KEY, model TEXT NOT NULL, vector BLOB NOT NULL);
 """
 
 
@@ -104,6 +115,7 @@ def chunks_of(document):
 def remove_document(db, doc_id):
     ids = [row[0] for row in db.execute("SELECT id FROM chunks WHERE doc_id = ?", (doc_id,))]
     db.executemany("DELETE FROM chunks_fts WHERE rowid = ?", [(i,) for i in ids])
+    db.executemany("DELETE FROM embeddings WHERE chunk_id = ?", [(i,) for i in ids])   # a row number can be reused
     db.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
     db.execute("DELETE FROM documents WHERE id = ?", (doc_id,))
 
@@ -179,23 +191,50 @@ def to_fts_query(query):
     return " OR ".join(f'"{w}"' for w in words)
 
 
-def search(query, k=5, since=None, source=None):
-    if notes_stale():
-        sync_notes()
+def bm25_ranking(db, query, n, since=None, source=None):
+    """The n best chunks by words, best first, as (chunk_id, score). Higher is better."""
     fts = to_fts_query(query)
     if not fts:
         return []
-    k = max(1, min(k, MAX_K))
-    sql = """SELECT d.source, d.title, d.location, c.heading, d.date, f.text, bm25(chunks_fts, 1.0, 2.0, 2.0) AS score, d.id
+    sql = """SELECT f.rowid, -bm25(chunks_fts, 1.0, 2.0, 2.0) AS score
              FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN documents d ON d.id = c.doc_id
              WHERE chunks_fts MATCH ? AND d.date >= ? AND (? IS NULL OR d.source = ?)
-             ORDER BY score LIMIT ?"""   # bm25: lower is better
-    rows = connect().execute(sql, (fts, since or "", source, source, k * 8)).fetchall()
+             ORDER BY score DESC LIMIT ?"""   # SQLite's bm25() is lower-is-better, so it is negated
+    return db.execute(sql, (fts, since or "", source, source, n)).fetchall()
+
+
+def search(query, k=5, since=None, source=None, mode="auto"):
+    """The k best passages for a query, as rows of
+    (source, title, location, heading, date, text, score). Higher score is better.
+
+    mode: "bm25" (words), "vector" (meaning), "hybrid" (both, merged by rank),
+    or "auto": hybrid once any chunk has a vector, otherwise bm25.
+    """
+    if notes_stale():
+        sync_notes()
+    db = connect()
+    k = max(1, min(k, MAX_K))
+    if mode == "auto":
+        mode = "hybrid" if db.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0] else "bm25"
+    rankings = []
+    if mode in ("bm25", "hybrid"):
+        rankings.append(bm25_ranking(db, query, k * CANDIDATES, since, source))
+    if mode in ("vector", "hybrid"):
+        import vectors   # imported here so word-only search never loads the model
+        rankings.append(vectors.search(db, query, k * CANDIDATES, since, source))
+    if len(rankings) == 1:
+        ranked = rankings[0]
+    else:
+        import vectors
+        ranked = vectors.rrf([[chunk_id for chunk_id, _ in ranking] for ranking in rankings], FUSION_WEIGHTS)
     results, per_document = [], {}
-    for row in rows:   # keep the best few chunks per document so one long chat cannot fill the list
-        per_document[row[7]] = per_document.get(row[7], 0) + 1
-        if per_document[row[7]] <= PER_DOCUMENT:
-            results.append(row[:7])
+    for chunk_id, score in ranked:   # keep the best few chunks per document so one long chat cannot fill the list
+        row = db.execute("""SELECT d.source, d.title, d.location, c.heading, d.date, f.text, d.id
+                            FROM chunks c JOIN chunks_fts f ON f.rowid = c.id JOIN documents d ON d.id = c.doc_id
+                            WHERE c.id = ?""", (chunk_id,)).fetchone()
+        per_document[row[6]] = per_document.get(row[6], 0) + 1
+        if per_document[row[6]] <= PER_DOCUMENT:
+            results.append(row[:6] + (score,))
         if len(results) == k:
             break
     return results
@@ -208,7 +247,7 @@ def render(rows):
     out = []
     for source, title, location, heading, date, text, score in rows:
         where = f"{location} § {heading}" if heading else location
-        out.append(f"### [{source}] {title} · {date or 'undated'} · score {-score:.2f}\n{where}\n{text}\n")
+        out.append(f"### [{source}] {title} · {date or 'undated'} · score {score:.3g}\n{where}\n{text}\n")
     return "\n".join(out)
 
 
@@ -227,11 +266,15 @@ def main():
     a.add_argument("--source", help="label for a 'files' source, e.g. google-drive")
     sub.add_parser("build", help="same as: add me")
     sub.add_parser("stats")
+    e = sub.add_parser("embed", help="give every chunk without a vector one; safe to stop and re-run")
+    e.add_argument("--limit", type=int, help="embed at most this many chunks now")
     s = sub.add_parser("search")
     s.add_argument("query")
     s.add_argument("-k", type=int, default=5)
     s.add_argument("--since", help="only documents dated on or after YYYY-MM-DD")
-    s.add_argument("--source", help="only this source: me, saved, chatgpt, google-drive, ...")
+    s.add_argument("--source", help="only this source: me, saved, chatgpt, google-mail, google-drive, ...")
+    s.add_argument("--mode", choices=("auto", "bm25", "vector", "hybrid"), default="auto",
+                   help="auto: hybrid once chunks have vectors, else bm25")
     args = ap.parse_args()
 
     if args.cmd in ("add", "build"):
@@ -251,9 +294,18 @@ def main():
         print(f"{'source':<14}{'documents':>10}{'chunks':>9}   dates")
         for source, docs, chunks, first, last in stats():
             print(f"{source:<14}{docs:>10}{chunks:>9}   {first} to {last}")
+        db = connect()
+        chunks, embedded = (db.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0] for t in ("chunks", "embeddings"))
+        print(f"chunks with a vector: {embedded} of {chunks}" + ("" if embedded == chunks else "   (run: memory.py embed)"))
         print(f"database: {DB} ({DB.stat().st_size / 1e6:.1f} MB)")
+    elif args.cmd == "embed":
+        import vectors
+        if notes_stale():
+            sync_notes()
+        done = vectors.embed_missing(connect(), args.limit, lambda n, total: print(f"  {n} of {total}", flush=True))
+        print(f"embedded: {done}")
     else:
-        print(render(search(args.query, args.k, args.since, args.source)))
+        print(render(search(args.query, args.k, args.since, args.source, args.mode)))
 
 
 if __name__ == "__main__":
