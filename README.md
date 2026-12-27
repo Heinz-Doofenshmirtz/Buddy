@@ -16,6 +16,30 @@ clock. While nothing is happening it makes no model calls. When there is
 something to say, it runs the Claude Code CLI with `BUDDY.md` as instructions
 and an allow-list of exactly five commands: search, and four day-file writes.
 
+```
+phone (Telegram) <-> daemon.py
+                       |- a text with a link    -> ingest.py -> saved/ note -> "Saved: <title>"
+                       |- any other text        -> buddy.py  -> model, with search + 4 day-file writes
+                       |- clock: morning        -> calendar_sync.py -> buddy.py (morning text)
+                       |- clock: before a timed event or to-do      -> buddy.py (heads-up)
+                       |- clock: evening        -> "Ready to wrap up the day?"
+
+notes folder (markdown)
+  days/YYYY-MM-DD.md   calendar, to-do, running update, reflection   <- the only files the buddy writes
+  saved/               links turned into text                         <- written by ingest.py
+  everything else      read through memory.py search, never whole
+```
+
+Three ideas hold it together:
+
+1. **Triggers are code, text is the model.** Noticing a message or a due time
+   costs nothing; the model is called only to write.
+2. **Retrieval instead of reading.** The buddy sees the day files and whatever
+   search returns for the question in front of it, not the whole folder.
+3. **A narrow set of commands.** The model can run five commands and nothing
+   else, so what it can read is bounded by search and what it can change is
+   bounded by `day.py`.
+
 | File | What it does |
 |---|---|
 | `memory.py` | Retrieval. Splits a folder of markdown notes into chunks and ranks them by keyword (SQLite FTS5, BM25). Vector search comes next. |
