@@ -91,7 +91,8 @@ def ensure(day):
         return path
     DAYS.mkdir(exist_ok=True)
     prev = previous_day_file(day)
-    carried = open_todos(prev) if prev else []
+    # a file made ahead of its day starts empty; rollover() fills it when the day comes
+    carried = open_todos(prev) if prev and day <= dt.date.today() else []
     path.write_text(TEMPLATE.format(
         weekday=f"{day:%A}",
         date=f"{day:%Y-%m-%d}",
@@ -99,6 +100,22 @@ def ensure(day):
         todo="\n".join(carried) if carried else EMPTY,
     ))
     return path
+
+
+def rollover(day):
+    """Bring forward open to-dos from the previous day that this day's file lacks.
+
+    Needed because a day's file can exist before the day starts (a to-do set for
+    next week, or tomorrow's file made during the evening sit-down).
+    """
+    path, prev = ensure(day), previous_day_file(day)
+    if not prev:
+        return 0
+    have = (get_section(path.read_text(), "To-do") or "")
+    missing = [line for line in open_todos(prev) if line[6:] not in have]
+    for line in missing:
+        add_line(path, "To-do", line)
+    return len(missing)
 
 
 def parse_date(word):

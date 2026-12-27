@@ -132,6 +132,9 @@ def tick(config, now=None):
         save(FIRED, fired)
         return True
 
+    if once(f"rollover:{today}"):            # first look at a new day: carry over yesterday's open to-dos
+        dayfile.rollover(now.date())
+
     if once(f"calendar:{today}:{now:%H}"):   # refresh the calendar hourly; no model involved
         sync_calendar(config, now)
 
@@ -150,7 +153,7 @@ def tick(config, now=None):
 
     evening = at(now, config["evening_time"])
     if evening <= now < evening + LATE_WINDOW and once(f"evening:{today}"):
-        dayfile.ensure(now.date() + dt.timedelta(days=1))   # tomorrow's file, with today's open to-dos carried over
+        dayfile.ensure(now.date() + dt.timedelta(days=1))   # tomorrow's file, ready for the to-dos he is about to give
         say("Ready to wrap up the day? Tell me what you need to do tomorrow and how today went.", config, now)
 
 
