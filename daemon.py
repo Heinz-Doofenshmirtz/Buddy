@@ -105,7 +105,10 @@ def handle(text, config):
             if ingest.kind_of(url) in ("instagram", "youtube"):
                 telegram.typing(config)   # a video without captions has to be listened to, which takes a while
             note = ingest.save(url)
-            say(f"Saved: {note['title'][:120]} ({note['type']}, {note['chars']:,} characters).", config, now, kind="receipt")
+            if note.get("already"):
+                say(f"Already saved: {note['title'][:120]}.", config, now, kind="receipt")
+            else:
+                say(f"Saved: {note['title'][:120]} ({note['type']}, {note['chars']:,} characters).", config, now, kind="receipt")
         except Exception as e:
             log("ingest failed", url, repr(e))
             say(f"Couldn't save that link: {str(e)[:200]}", config, now, kind="receipt")

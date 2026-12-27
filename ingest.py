@@ -162,8 +162,31 @@ def from_pdf(url, raw=None):
     return title, text
 
 
+def describe(url):
+    """What the site says about a post (uploader, caption) without downloading it."""
+    import yt_dlp
+    options = {"quiet": True, "no_warnings": True, "ignore_no_formats_error": True, "extract_flat": True}
+    try:
+        with yt_dlp.YoutubeDL(options) as ydl:
+            return ydl.extract_info(url, download=False) or {}
+    except yt_dlp.utils.DownloadError as e:
+        raise ValueError(f"could not read that post ({str(e).replace('ERROR: ', '')[:160]})") from None
+
+
 def from_instagram(url):
-    info, speech = transcribe(url)
+    try:
+        info, speech = transcribe(url)
+    except ValueError as e:
+        if "No video formats" not in str(e):
+            raise
+        # a photo post or carousel: there is nothing to listen to, so keep the caption
+        info = describe(url)
+        caption = (info.get("description") or "").strip()
+        if not caption:
+            raise ValueError("that post has no video and no caption to save") from None
+        who = info.get("uploader") or info.get("channel") or "unknown"
+        text = f"Caption: {caption}\n\n(This is an image post. Text inside the images was not read.)"
+        return f"Post by {who}: {' '.join(caption.split()[:10])}", text
     caption = (info.get("description") or "").strip()
     who = info.get("uploader") or info.get("channel") or info.get("uploader_id") or "unknown"
     if not caption and not speech:
@@ -178,17 +201,38 @@ extract = {"article": from_article, "youtube": from_youtube, "x": from_x, "pdf":
 
 # ---------- save ----------
 
+def same_link(url):
+    """A link without tracking parameters or a trailing slash, for spotting repeats."""
+    parts = urllib.parse.urlparse(url)
+    query = [(k, v) for k, v in urllib.parse.parse_qsl(parts.query) if not k.startswith("utm_") and k not in ("igsh", "si")]
+    return f"{parts.netloc.lower().removeprefix('www.')}{parts.path.rstrip('/')}?{urllib.parse.urlencode(query)}"
+
+
+def already_saved(url, folder):
+    for path in sorted(folder.glob("*.md")):
+        head = path.read_text(errors="replace")[:600]
+        source = re.search(r"^Source: (\S+)", head, re.M)
+        if source and same_link(source.group(1)) == same_link(url):
+            title = re.search(r"^# (.+)$", head, re.M)
+            return {"title": title.group(1) if title else path.stem, "type": kind_of(url), "chars": 0,
+                    "path": str(path), "already": True}
+    return None
+
+
 def slug(title):
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "link"
 
 
 def save(url):
     kind = kind_of(url)
+    folder = settings.load()["record"] / "saved"
+    folder.mkdir(parents=True, exist_ok=True)
+    existing = already_saved(url, folder)
+    if existing:
+        return existing
     title, text = extract[kind](url)
     title, text = " ".join(title.split()), text.strip()[:MAX_CHARS]
     now = dt.datetime.now()
-    folder = settings.load()["record"] / "saved"
-    folder.mkdir(parents=True, exist_ok=True)
     path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}.md", 2
     while path.exists():   # two saves with one title on one day: keep both
         path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}-{n}.md", n + 1
