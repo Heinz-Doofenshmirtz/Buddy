@@ -7,7 +7,7 @@ send it. It runs on triggers, not only on prompts.
 
 It never reads all of your notes. It is handed the day files around today, and
 for anything else it has to search. The only thing it can change is a day
-file. The model has five tools and nothing else: no shell, no file access.
+file. The model has eight tools and nothing else: no shell, no file access.
 
 ```
 07:30  buddy   Morning. Gym at 9, then the call with Dana at 2. You said last night the
@@ -82,6 +82,7 @@ is read through search, never whole.
 | Resurfacing | The morning text can bring back something you saved long ago that matches today | `buddy.py` |
 | Voice messages | Speak instead of typing; transcribed on your machine | `daemon.py`, `ingest.py` |
 | Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
+| Mail | Searches and reads your Gmail, drafts replies, sends only when you type `/send` | `gmail.py` |
 | Google Takeout | Unpacks the export and reads mail, Keep, calendar, activity, Chrome, YouTube, tasks and Drive | `takeout.py` |
 | Search by meaning | Hybrid search: words (BM25) and vectors, merged by rank | `vectors.py`, `memory.py` |
 | Measuring search | Scores each search mode on your own list of questions | `evaluate.py` |
@@ -121,6 +122,7 @@ Three ideas hold it together:
 | `memory.py` | Retrieval. One local SQLite database for every source: documents, chunks, a full-text index ranked by BM25, and a vector per chunk. Search is hybrid: both rankings merged by reciprocal rank fusion. Adding is incremental, so re-running on a large export only touches what changed. |
 | `vectors.py` | Search by meaning. Embeds chunks with a small local model, scores a question against every vector, and holds the rank-fusion function. |
 | `takeout.py` | Google Takeout. `prepare` unpacks the archives, `inventory` shows what arrived, and one reader per Google product turns it into documents. |
+| `gmail.py` | Gmail over Google's API with the standard library only: sign-in, search, read, draft a reply, send. The model can search, read and draft; only a command you type sends. |
 | `evaluate.py` | Runs a list of questions with known answers through each search mode and prints hit@1, recall@5 and MRR@10. |
 | `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
 | `improve.py` | Learning from your ratings. After a conversation goes quiet buddy asks for a score out of 5 and what to do differently. One small model call with no tools turns that into two lists: the tasks you ask for repeatedly (with how to do each well) and short rules. Both are added to the instructions on later messages. |
@@ -224,11 +226,14 @@ to the evening it answers.
 - At night it asks how the day went; answer in your own words and it files
   tomorrow's to-dos and your reflection.
 - `/good` or `/bad` rates its last message.
+- Mail: ask it about your email, or to answer one. It shows you the draft word
+  for word, with who it goes to. `/send 2` sends draft 2, `/discard 2` drops
+  it, `/drafts` lists what is waiting.
 
 ## Privacy
 
 `config.json` (token, chat id, calendar link) and everything under `state/`
-(search index, chat log, run log) stay on your machine and are ignored by git.
+(search index, chat log, run log, Google sign-in) stay on your machine and are ignored by git.
 Text sent to the model goes through your own Claude Code login.
 
 ## Security notes
@@ -237,6 +242,13 @@ Text sent to the model goes through your own Claude Code login.
 - Saved pages are untrusted text. The model is told to treat them as
   information, and, more to the point, has no tool that could do harm if it
   were talked into something: no shell, no file reads, no network.
+- Mail is where a mistake would cost the most, because email is written by
+  strangers and the model reads it. The model has no tool that sends. It can
+  only draft a reply inside an existing conversation, and the code, not the
+  model, decides who that reply goes to. Sending is a command you type, which
+  the daemon carries out without consulting the model, after showing you the
+  draft from its own records. Google is asked for permission to read mail and
+  to write drafts and send; not to delete or change mail.
 - An earlier version gave the model a shell limited by an allow-list of
   command prefixes. That turned out to depend on the permission mode the CLI
   happened to be running in, so it was replaced with the tool server.

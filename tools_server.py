@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
-"""Tools: the five things the buddy's model can do, and nothing else.
+"""Tools: the eight things the buddy's model can do, and nothing else.
 
 This is a small MCP server (JSON-RPC over stdin/stdout, standard library only).
 buddy.py starts the model with every built-in tool switched off and this server
 as its only source of tools. So the model has no shell and no file access: it
-can call `search`, and it can make the four day-file writes. Arguments arrive
-as JSON and go straight to Python functions, so there is no command line for
-anything to be injected into.
+can call `search`, make the four day-file writes, and use three mail tools:
+search mail, read a conversation, and draft a reply. There is no tool that
+sends mail; see gmail.py for why. Arguments arrive as JSON and go straight to
+Python functions, so there is no command line for anything to be injected into.
 """
 import json
 import sys
 
 import day as dayfile
+import gmail
 import memory
 
 DATE = {"type": "string", "description": "today, tomorrow or YYYY-MM-DD. Default: today."}
@@ -59,6 +61,35 @@ TOOLS = [
         "description": "Save their reflection on a day, in their words.",
         "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}, "date": DATE}, "required": ["text"]},
     },
+    {
+        "name": "search_mail",
+        "description": "Search their Gmail. Returns the newest matching conversations with a thread id, sender, subject and a snippet.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "A Gmail search: words, or operators such as from:dana, newer_than:7d, is:unread, has:attachment."},
+                "k": {"type": "integer", "description": "How many conversations (default 5, at most 10)."},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "read_mail",
+        "description": "Read one mail conversation, oldest message first, given its thread id from search_mail.",
+        "inputSchema": {"type": "object", "properties": {"thread": {"type": "string"}}, "required": ["thread"]},
+    },
+    {
+        "name": "draft_reply",
+        "description": "Save a reply to a mail conversation as a draft. It is NOT sent: they are shown the draft and send it themselves. The recipients are set for you from the conversation.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "thread": {"type": "string", "description": "The thread id from search_mail."},
+                "body": {"type": "string", "description": "The reply, in their voice, as plain text. No subject line, no quoted text."},
+            },
+            "required": ["thread", "body"],
+        },
+    },
 ]
 
 
@@ -67,6 +98,15 @@ def call(name, args):
         k = max(1, min(int(args.get("k") or 5), 10))
         rows = memory.search(str(args["query"]), k, args.get("since") or None, args.get("source") or None)
         return memory.render(rows)
+    if name in ("search_mail", "read_mail", "draft_reply"):
+        if not gmail.connected():
+            return "mail is not connected"
+        if name == "search_mail":
+            return gmail.render_search(gmail.search(str(args["query"]), args.get("k") or 5))
+        if name == "read_mail":
+            return gmail.render_thread(*gmail.read(str(args["thread"])))
+        entry = gmail.draft_reply(str(args["thread"]), str(args["body"]))
+        return f"Draft {entry['n']} saved, to {entry['to']}. Not sent. They will be shown it and can send it with /send {entry['n']}."
     day = dayfile.parse_date(args.get("date") or "today")
     if name == "add_todo":
         time = args.get("time") or None

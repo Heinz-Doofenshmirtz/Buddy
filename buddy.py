@@ -27,7 +27,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 STATE = settings.state_dir()
 SENT = STATE / "sent.jsonl"      # messages delivered, with feedback
 RUNS = STATE / "runs.jsonl"      # every run, including dry runs
-TOOLS = ["search", "add_todo", "done", "update", "reflect"]   # everything the model can do
+TOOLS = ["search", "add_todo", "done", "update", "reflect",   # everything the model can do
+         "search_mail", "read_mail", "draft_reply"]            # mail: read and draft; sending is the daemon's /send
 
 SCHEMA = {
     "type": "object",

@@ -148,6 +148,30 @@ def hear(file_id, config):
     return text
 
 
+def mail_command(command, number):
+    import gmail
+    try:
+        if command == "drafts":
+            return "\n\n".join(gmail.describe(d) for d in gmail._pending()) or "No drafts waiting."
+        if not number:
+            return f"Which one? /{command} 2, for example. /drafts lists them."
+        return gmail.send(number) if command == "send" else gmail.discard(number)
+    except Exception as e:
+        log("mail command failed", command, repr(e))
+        return f"That did not work: {str(e)[:200]}"
+
+
+def show_new_drafts(config, now):
+    """Show any reply the model just drafted, word for word, straight from the file.
+    I read the real recipients and text, not the model's account of them."""
+    try:
+        import gmail
+        for draft in gmail.unshown():
+            say(gmail.describe(draft), config, now, kind="receipt")
+    except Exception as e:
+        log("showing drafts failed", repr(e))
+
+
 def handle(text, config):
     now = dt.datetime.now()
     talk = load(TALK, None)
@@ -158,6 +182,10 @@ def handle(text, config):
         talk = None
     if text.strip() == "/lessons":
         telegram.send(improve.show(), config)
+        return
+    mail = re.fullmatch(r"/(drafts|send|discard)(?:\s+(\d+))?", text.strip())
+    if mail:   # mail leaves only here: a command I typed, handled without the model
+        telegram.send(mail_command(mail.group(1), mail.group(2)), config)
         return
     forget = re.fullmatch(r"/forget\s+(\d+)", text.strip())
     if forget:
@@ -193,6 +221,7 @@ def handle(text, config):
     if urls and len(rest.split()) < 3:
         return   # just a link: saving it was the whole request
     say(ask_model("reply", text, config, now), config, now)
+    show_new_drafts(config, now)
     talk["last_reply"] = dt.datetime.now().isoformat(timespec="seconds")   # the quiet period starts here
     save(TALK, talk)
 

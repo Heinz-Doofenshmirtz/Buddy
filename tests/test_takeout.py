@@ -182,3 +182,104 @@ class Hybrid(BuddyCase):
         (self.record / "plan.md").unlink()
         self.memory.search("anything")                                        # a search re-syncs the notes
         self.assertEqual(self.memory.connect().execute("SELECT COUNT(*) FROM embeddings").fetchone()[0], 1)
+
+
+def b64(text):
+    import base64
+    return base64.urlsafe_b64encode(text.encode()).decode().rstrip("=")
+
+
+def mail_message(mid, sender, to, body, when_ms, subject="Numbers for the deck", extra=()):
+    headers = [("From", sender), ("To", to), ("Subject", subject), ("Message-ID", f"<{mid}@mail.example>")] + list(extra)
+    return {"id": mid, "internalDate": str(when_ms), "snippet": body[:40],
+            "payload": {"mimeType": "multipart/alternative", "headers": [{"name": n, "value": v} for n, v in headers],
+                        "parts": [{"mimeType": "text/html", "body": {"data": b64(f"<p>{body}</p>")}},
+                                  {"mimeType": "text/plain", "body": {"data": b64(body)}}]}}
+
+
+class Mail(BuddyCase):
+    """Gmail is replaced by a fake that records every call, so nothing leaves the machine."""
+
+    def setUp(self):
+        super().setUp()
+        import gmail
+        self.gmail = importlib.reload(gmail)
+        self.gmail.TOKEN.parent.mkdir(parents=True, exist_ok=True)
+        self.gmail.TOKEN.write_text(json.dumps({"access_token": "t", "refresh_token": "r", "expires_at": 9e12, "email": "me@example.com"}))
+        self.thread = {"id": "t1", "messages": [
+            mail_message("a1", "Dana Reyes <dana@example.com>", "me@example.com",
+                         "Can you send the quarterly numbers before Friday?", 1796000000000),
+            mail_message("a2", "Me <me@example.com>", "dana@example.com",
+                         "Working on it.\n\nOn Tue, Dec 1, 2026 at 10:00 AM Dana Reyes <dana@example.com> wrote:\n> Can you send", 1796000600000,
+                         subject="Re: Numbers for the deck")]}
+        self.calls = []
+
+        def fake_api(method, path, params=None, body=None):
+            self.calls.append((method, path, body))
+            if path == "/threads":
+                return {"threads": [{"id": "t1"}]}
+            if path.startswith("/threads/"):
+                return self.thread
+            if (method, path) == ("POST", "/drafts"):
+                return {"id": "d1"}
+            return {}
+        self.gmail._api = fake_api
+
+    def sent_message(self):
+        import base64, email
+        raw = next(body for method, path, body in self.calls if (method, path) == ("POST", "/drafts"))["message"]["raw"]
+        return email.message_from_bytes(base64.urlsafe_b64decode(raw))
+
+    def test_search_and_read_show_the_conversation_without_quotes(self):
+        (result,) = self.gmail.search("numbers")
+        self.assertEqual((result["thread"], result["subject"], result["messages"]), ("t1", "Numbers for the deck", 2))
+        subject, messages = self.gmail.read("t1")
+        self.assertEqual(messages[0][2], "Can you send the quarterly numbers before Friday?")   # plain text, not the HTML
+        self.assertEqual(messages[1][2], "Working on it.")
+
+    def test_a_reply_goes_to_the_other_person_in_the_same_thread_and_is_not_sent(self):
+        entry = self.gmail.draft_reply("t1", "Sending them tonight.")
+        message = self.sent_message()
+        self.assertEqual(message["To"], "Dana Reyes <dana@example.com>")   # not to myself, though I wrote last
+        self.assertEqual(message["Subject"], "Re: Numbers for the deck")
+        self.assertEqual(message["In-Reply-To"], "<a2@mail.example>")
+        self.assertEqual((entry["n"], entry["to"]), (1, "Dana Reyes <dana@example.com>"))
+        self.assertFalse(any(path == "/drafts/send" for _, path, _ in self.calls))
+        self.assertIn("/send 1", self.gmail.describe(entry))
+
+    def test_a_reply_to_address_is_respected(self):
+        self.thread["messages"][0]["payload"]["headers"].append({"name": "Reply-To", "value": "team@example.com"})
+        self.assertEqual(self.gmail.draft_reply("t1", "Got it.")["to"], "team@example.com")
+
+    def test_only_a_pending_draft_can_be_sent_and_only_once(self):
+        self.gmail.draft_reply("t1", "Sending them tonight.")
+        self.assertEqual(len(self.gmail.unshown()), 1)
+        self.assertEqual(self.gmail.unshown(), [])                      # shown once
+        with self.assertRaises(ValueError):
+            self.gmail.send(7)
+        self.assertIn("Sent to Dana Reyes", self.gmail.send(1))
+        self.assertEqual([body for method, path, body in self.calls if path == "/drafts/send"], [{"id": "d1"}])
+        with self.assertRaises(ValueError):
+            self.gmail.send(1)
+
+    def test_the_model_has_no_tool_that_sends(self):
+        import buddy, tools_server
+        tools = importlib.reload(tools_server)
+        names = {tool["name"] for tool in tools.TOOLS}
+        self.assertEqual(names, set(buddy.TOOLS))
+        self.assertFalse(any("send" in name or "discard" in name for name in names))
+        tools.gmail = self.gmail
+        self.assertIn("Not sent", tools.call("draft_reply", {"thread": "t1", "body": "On it."}))
+        self.gmail.TOKEN.unlink()
+        self.assertEqual(tools.call("search_mail", {"query": "x"}), "mail is not connected")
+
+    def test_an_expired_token_is_refreshed_and_keeps_its_refresh_token(self):
+        gmail = importlib.reload(self.gmail)
+        gmail.CLIENT.write_text(json.dumps({"installed": {"client_id": "c", "client_secret": "s"}}))
+        gmail.TOKEN.write_text(json.dumps({"access_token": "old", "refresh_token": "r", "expires_at": 0}))
+        asked = []
+        gmail._post_form = lambda url, fields: asked.append(fields) or {"access_token": "new", "expires_in": 3600}
+        self.assertEqual(gmail._access_token(), "new")
+        self.assertEqual(asked[0]["grant_type"], "refresh_token")
+        self.assertEqual(json.loads(gmail.TOKEN.read_text())["refresh_token"], "r")
+        self.assertEqual(oct(gmail.TOKEN.stat().st_mode)[-3:], "600")
