@@ -24,6 +24,8 @@ phone (Telegram) <-> daemon.py
                        |- clock: before a timed event or to-do      -> buddy.py (heads-up)
                        |- clock: evening        -> "Ready to wrap up the day?"
 
+memory.db   <- adapters.py: notes, ChatGPT export, folders of documents (all searched the same way)
+
 notes folder (markdown)
   days/YYYY-MM-DD.md   calendar, to-do, running update, reflection   <- the only files the buddy writes
   saved/               links turned into text                         <- written by ingest.py
@@ -42,7 +44,8 @@ Three ideas hold it together:
 
 | File | What it does |
 |---|---|
-| `memory.py` | Retrieval. Splits a folder of markdown notes into chunks and ranks them by keyword (SQLite FTS5, BM25). Vector search comes next. |
+| `memory.py` | Retrieval. One local SQLite database for every source: documents, chunks, and a full-text index ranked by BM25. Adding is incremental, so re-running on a large export only touches what changed. Vector search comes next. |
+| `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
 | `ingest.py` | Turns a link into a searchable note: articles, YouTube transcripts, X posts, PDFs, Instagram captions. One extractor per source, all returning the same shape. |
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
 | `calendar_sync.py` | Copies events from a private iCal link into the day files. |
@@ -79,7 +82,15 @@ Run it:
     uv run python daemon.py     # in the foreground
     ./install.sh                # macOS: as a service that starts at login and restarts itself
 
-To experiment on a copy of your notes, set `BUDDY_RECORD=/path/to/copy`.
+Add more sources to the same database:
+
+    python3 memory.py add chatgpt ~/BuddyData/chatgpt        # folder holding conversations.json
+    python3 memory.py add files ~/BuddyData/google/Takeout/Drive --source google-drive
+    python3 memory.py stats
+    python3 memory.py search "what did I think about X" --source chatgpt
+
+Keep exports outside this folder so they can never be committed by mistake.
+To experiment on a copy, set `BUDDY_RECORD=/path/to/notes` and `BUDDY_DB=/path/to/test.db`.
 
 ## Talking to it
 
