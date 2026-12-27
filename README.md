@@ -48,7 +48,7 @@ tools: `search`, and four day-file writes.
                       │       tomorrow, recent chat, learned rules
                       ▼
               Claude (no shell, no file access)
-                      │  five tools only
+                      │  eight tools only
                       ▼
                tools_server.py
           ┌───────────┴────────────┐
@@ -112,7 +112,7 @@ Three ideas hold it together:
    costs nothing; the model is called only to write.
 2. **Retrieval instead of reading.** The buddy sees the day files and whatever
    search returns for the question in front of it, not the whole folder.
-3. **Five tools, no shell.** The model reads web pages you saved, which
+3. **Eight tools, no shell.** The model reads web pages you saved, which
    strangers wrote, so it is given as little as possible: it cannot run
    commands or open files. What it can read is bounded by search, and what it
    can change is bounded by four functions in `day.py`.
@@ -130,7 +130,7 @@ Three ideas hold it together:
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
 | `calendar_sync.py` | Copies events from a private iCal link into the day files. |
 | `buddy.py` | Builds the trigger, calls the model, returns the text. |
-| `tools_server.py` | The model's five tools, served over MCP. Arguments arrive as JSON and go straight to Python functions. |
+| `tools_server.py` | The model's eight tools, served over MCP. Arguments arrive as JSON and go straight to Python functions. |
 | `daemon.py` | The always-on loop: messages in, scheduled texts out. |
 | `telegram.py` | Sending and long polling. No server or open port. |
 | `record.py` | Log IDs and log lines for everything written into the notes. |
