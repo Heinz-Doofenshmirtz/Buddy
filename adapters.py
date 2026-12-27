@@ -35,8 +35,9 @@ def note_paths(folder):
 # ---------- me: the notes folder ----------
 
 def note_date(path, text):
-    """A note's date: its 'Date:' / 'Last updated:' line, else the date in its filename."""
-    m = re.search(r"^(?:Date|Last updated):\s*(\d{4}-\d{2}-\d{2})", text, re.M)
+    """A note's date: its 'Sent:', 'Date:' or 'Last updated:' line, else the date in its filename."""
+    m = (re.search(r"^Sent:\s*(\d{4}-\d{2}-\d{2})", text[:600], re.M)      # a saved link: when it was sent
+         or re.search(r"^(?:Date|Last updated):\s*(\d{4}-\d{2}-\d{2})", text, re.M))
     if m:
         return m.group(1)
     m = re.search(r"\d{4}-\d{2}-\d{2}", path.name)

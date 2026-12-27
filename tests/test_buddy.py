@@ -198,6 +198,40 @@ class Links(BuddyCase):
         self.assertEqual(daemon.links_in("(read https://example.com/a)"), ["https://example.com/a"])
 
 
+class Voice(BuddyCase):
+    def test_poll_returns_voice_messages_from_my_chat_only(self):
+        import io
+        import telegram
+        updates = {"result": [
+            {"update_id": 1, "message": {"chat": {"id": 7}, "text": "hello"}},
+            {"update_id": 2, "message": {"chat": {"id": 7}, "voice": {"file_id": "abc", "duration": 3}}},
+            {"update_id": 3, "message": {"chat": {"id": 99}, "voice": {"file_id": "stranger"}}},
+        ]}
+        real = telegram.urllib.request.urlopen
+        telegram.urllib.request.urlopen = lambda *a, **k: io.BytesIO(json.dumps(updates).encode())
+        try:
+            mine, offset = telegram.poll(None, {"telegram_token": "t", "telegram_chat_id": 7})
+        finally:
+            telegram.urllib.request.urlopen = real
+        self.assertEqual(mine, ["hello", {"voice": "abc"}])
+        self.assertEqual(offset, 4)
+
+
+class JunkPages(unittest.TestCase):
+    def test_error_and_login_pages_are_not_saved_as_content(self):
+        import ingest
+        self.assertIsNotNone(ingest.junk("article", "JavaScript Required", "x" * 500))
+        self.assertIsNotNone(ingest.junk("article", "Shop", "Sign in"))
+        self.assertIsNotNone(ingest.junk("article", "Docs", "Sorry, something went wrong. " + "x" * 300))
+        self.assertIsNone(ingest.junk("article", "An essay", "A real paragraph. " * 40))
+        self.assertIsNone(ingest.junk("instagram", "Reel", "short caption"))   # a short caption is still content
+
+    def test_a_saved_link_is_dated_by_when_it_was_sent(self):
+        import adapters
+        import pathlib
+        note = "# T\nDate: 2026-12-27 10:00\nFolder: saved\nSent: 2021-03-16\nSource: https://example.com\n"
+        self.assertEqual(adapters.note_date(pathlib.Path("2026-12-27-t.md"), note), "2021-03-16")
+
 class Improve(unittest.TestCase):
     def setUp(self):
         import improve

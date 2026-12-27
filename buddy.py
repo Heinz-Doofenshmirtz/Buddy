@@ -50,6 +50,32 @@ def append_jsonl(path, row):
         f.write(json.dumps(row, ensure_ascii=False) + "\n")
 
 
+def resurface(day_text, date):
+    """One thing they saved a while ago, chosen by what today holds. Plain code: a search, no model.
+
+    Each note is brought back at most once (state/resurfaced.json), and nothing saved
+    in the last two weeks is offered: they still remember that.
+    """
+    import memory
+    import re
+    seen_path = STATE / "resurfaced.json"
+    seen = json.loads(seen_path.read_text()) if seen_path.exists() else []
+    found = re.findall(r"[A-Za-z]{4,}", re.sub(r"\[S-[^\]]*\]|^#.*$", " ", day_text, flags=re.M))
+    words = " ".join(list(dict.fromkeys(w.lower() for w in found))[:40])
+    before = f"{date - dt.timedelta(days=14):%Y-%m-%d}"
+    try:
+        rows = memory.search(words, k=20, source="saved") if words.strip() else []
+    except Exception:
+        return ""
+    wanted = {w for w in words.split() if len(w) >= 5}
+    for _source, title, location, _heading, sent, text, _score in rows:
+        shared = wanted & set(re.findall(r"[a-z]{5,}", f"{title} {text}".lower()))
+        if location not in seen and sent and sent < before and len(shared) >= 2:   # one shared word is chance
+            seen_path.write_text(json.dumps((seen + [location])[-500:]))
+            return f"{title} (sent {sent}, {location})\n{text[:600]}"
+    return ""
+
+
 def build_trigger(mode, text, now, chat=()):
     date = dayfile.today(now)   # late at night this is still the day that is ending
     today = dayfile.ensure(date)
@@ -58,6 +84,9 @@ def build_trigger(mode, text, now, chat=()):
     lines = [f"Now: {now:%A %Y-%m-%d %H:%M}."]
     if mode == "morning":
         lines.append("Trigger: the morning text. Write it.")
+        old = resurface(today.read_text(), date)
+        if old:
+            lines += ["", "<resurfaced>", old, "</resurfaced>"]
     elif mode == "headsup":
         lines.append(f"Trigger: a heads-up. This is about to start: {json.dumps(text)}. Write it.")
     else:

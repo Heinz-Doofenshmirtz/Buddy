@@ -78,6 +78,9 @@ is read through search, never whole.
 | Calendar | Reads a Google Calendar feed hourly | `calendar_sync.py` |
 | Link saving | Articles, PDFs, X posts | `ingest.py` |
 | Video transcripts | YouTube, Instagram reels, TikTok | `ingest.py` |
+| Image posts | Reads the text printed inside an Instagram carousel | `ingest.py` |
+| Resurfacing | The morning text can bring back something you saved long ago that matches today | `buddy.py` |
+| Voice messages | Speak instead of typing; transcribed on your machine | `daemon.py`, `ingest.py` |
 | Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
 
 ### Dependencies
@@ -92,6 +95,7 @@ is read through search, never whole.
 | `faster-whisper` | Turning speech into text on your machine |
 | `pypdf` | Reading PDFs |
 | `ffmpeg` (system) | Decoding audio |
+| `tesseract` (system, optional) | Reading text inside images |
 | SQLite FTS5 (in Python) | The search index |
 
 Telegram, the tool server and the search use nothing beyond Python's standard
@@ -185,6 +189,8 @@ to the evening it answers.
 ## Talking to it
 
 - Any text: it answers from your day files and notes.
+- A voice message: it is transcribed on your machine, shown back to you as
+  "Heard: ...", and then treated exactly like a text.
 - A rating: a few minutes after its last reply buddy asks "How did I do?".
   Answer `4`, or `2 too long, lead with the answer`, or `/skip`. `/lessons`
   shows what it has learned and `/forget 3` drops a rule.

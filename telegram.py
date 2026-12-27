@@ -38,8 +38,18 @@ def typing(config):
         pass   # cosmetic only
 
 
+def download(file_id, config):
+    """The bytes of a file sent to the bot (a voice message). Telegram's limit is 20 MB."""
+    path = api("getFile", config, file_id=file_id)["file_path"]
+    url = f"https://api.telegram.org/file/bot{config['telegram_token']}/{urllib.parse.quote(path)}"
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read()
+
+
 def poll(offset, config, wait=25):
-    """New updates after `offset`. Returns (messages from your chat, next offset)."""
+    """New updates after `offset`. Returns (messages from your chat, next offset).
+    A message is its text, or {"voice": file_id} for something spoken: a voice
+    message, a round video message or an audio file."""
     url = f"https://api.telegram.org/bot{config['telegram_token']}/getUpdates"
     query = {"timeout": wait, "allowed_updates": json.dumps(["message"])}
     if offset is not None:
@@ -54,7 +64,10 @@ def poll(offset, config, wait=25):
         if str(msg.get("chat", {}).get("id")) != str(config["telegram_chat_id"]):
             continue   # not you: ignored, never answered
         text = msg.get("text") or msg.get("caption") or ""
-        if text:
+        spoken = msg.get("voice") or msg.get("video_note") or msg.get("audio")
+        if spoken:
+            mine.append({"voice": spoken["file_id"]})
+        elif text:
             mine.append(text)
     return mine, offset
 

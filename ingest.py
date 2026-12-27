@@ -35,6 +35,9 @@ MAX_CHARS = 60_000             # keep one saved note to a readable size
 MAX_BYTES = 30 * 1024 * 1024   # never download more than this from a link
 MAX_MEDIA_BYTES = 400 * 1024 * 1024   # largest audio or video file to fetch for transcription
 MAX_SECONDS = 3 * 60 * 60             # longest video to transcribe
+MAX_IMAGES = 20                       # most images to read from one post
+JUNK = re.compile(r"enable javascript|javascript (is )?required|something went wrong|access denied|"
+                  r"are you a (human|robot)|verify you are human|page not found|sign in to continue|log in to continue", re.I)
 AGENT = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 
 
@@ -74,19 +77,26 @@ def decode_audio(path):
     import numpy
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        raise ValueError("ffmpeg is needed to transcribe videos (macOS: brew install ffmpeg)")
+        raise ValueError("ffmpeg is needed to transcribe speech (macOS: brew install ffmpeg)")
     out = subprocess.run([ffmpeg, "-nostdin", "-loglevel", "error", "-i", str(path),
                           "-f", "f32le", "-ac", "1", "-ar", "16000", "-"], capture_output=True)
     if out.returncode != 0 or not out.stdout:
-        raise ValueError("could not read the audio of that video")
+        raise ValueError("could not read the audio")
     return numpy.frombuffer(out.stdout, dtype=numpy.float32)
+
+
+def speech(path, config):
+    """The words spoken in an audio or video file, as text ('' if there are none)."""
+    from faster_whisper import WhisperModel
+    model = WhisperModel(config["whisper_model"], device="auto", compute_type="int8")
+    segments, _ = model.transcribe(decode_audio(path), vad_filter=True)   # vad_filter skips music and silence
+    return " ".join(segment.text.strip() for segment in segments).strip()
 
 
 def transcribe(url):
     """Download a video's audio and turn its speech into text. Returns (info, text),
     where info is what the site says about the video (title, uploader, caption)."""
     import yt_dlp
-    from faster_whisper import WhisperModel
     config = settings.load()
     with tempfile.TemporaryDirectory() as tmp:
         options = {
@@ -105,9 +115,7 @@ def transcribe(url):
         files = [p for p in pathlib.Path(tmp).iterdir() if p.is_file()]
         if not files:
             raise ValueError("the video was not downloaded (too long, too large, or it needs a login)")
-        model = WhisperModel(config["whisper_model"], device="auto", compute_type="int8")
-        segments, _ = model.transcribe(decode_audio(files[0]), vad_filter=True)   # vad_filter skips music and silence
-        text = " ".join(segment.text.strip() for segment in segments).strip()
+        text = speech(files[0], config)
     return info, text
 
 
@@ -165,10 +173,35 @@ def from_pdf(url, raw=None):
     return title, text
 
 
+def read_images(info):
+    """The text printed inside a post's images, read on this machine with tesseract."""
+    import shutil
+    import subprocess
+    tesseract = shutil.which("tesseract")
+    if not tesseract:
+        return None
+    pages = []
+    for entry in (info.get("entries") or [info])[:MAX_IMAGES]:
+        link = entry.get("thumbnail") or next((t.get("url") for t in reversed(entry.get("thumbnails") or [])), None)
+        if not link:
+            continue
+        try:
+            with tempfile.NamedTemporaryFile(suffix=".jpg") as image:
+                image.write(get(link)[0])
+                image.flush()
+                out = subprocess.run([tesseract, image.name, "-"], capture_output=True, text=True, timeout=60)
+        except Exception:
+            continue
+        words = " ".join(out.stdout.split())
+        if len(words) > 20:
+            pages.append(words)
+    return pages
+
+
 def describe(url):
-    """What the site says about a post (uploader, caption) without downloading it."""
+    """What the site says about a post (uploader, caption, images) without downloading it."""
     import yt_dlp
-    options = {"quiet": True, "no_warnings": True, "ignore_no_formats_error": True, "extract_flat": True}
+    options = {"quiet": True, "no_warnings": True, "ignore_no_formats_error": True}
     try:
         with yt_dlp.YoutubeDL(options) as ydl:
             return ydl.extract_info(url, download=False) or {}
@@ -185,10 +218,15 @@ def from_instagram(url):
         # a photo post or carousel: there is nothing to listen to, so keep the caption
         info = describe(url)
         caption = (info.get("description") or "").strip()
-        if not caption:
-            raise ValueError("that post has no video and no caption to save") from None
         who = info.get("uploader") or info.get("channel") or "unknown"
-        text = f"Caption: {caption}\n\n(This is an image post. Text inside the images was not read.)"
+        pages = read_images(info)
+        if pages is None:
+            text = f"Caption: {caption}\n\n(This is an image post. Install tesseract to have the text inside the images read.)"
+        elif not pages:
+            text = f"Caption: {caption}\n\n(This is an image post. No text was found inside the images.)"
+        else:
+            slides = "\n\n".join(f"Image {n}: {words}" for n, words in enumerate(pages, 1))
+            text = f"Caption: {caption}\n\nText read from the images (by machine, so expect small errors):\n\n{slides}"
         return f"Post by {who}: {' '.join(caption.split()[:10])}", text
     caption = (info.get("description") or "").strip()
     who = info.get("uploader") or info.get("channel") or info.get("uploader_id") or "unknown"
@@ -227,7 +265,19 @@ def slug(title):
     return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:50] or "link"
 
 
-def save(url):
+def junk(kind, title, text):
+    """Why a fetched page is not worth keeping, or None. Catches error and login pages saved as if they were content."""
+    if kind != "article":
+        return None
+    if len(text) < 200:
+        return "the page has almost no text (it may need a login or JavaScript)"
+    if JUNK.search(title) or (len(text) < 1500 and JUNK.search(text)):
+        return "the site returned an error or sign-in page, not the content"
+    return None
+
+
+def save(url, sent=None):
+    """Save a link as a note. `sent` (YYYY-MM-DD) records when the link was first sent, if that is not today."""
     kind = kind_of(url)
     folder = settings.load()["record"] / "saved"
     folder.mkdir(parents=True, exist_ok=True)
@@ -236,13 +286,17 @@ def save(url):
         return existing
     title, text = extract[kind](url)
     title, text = " ".join(title.split()), text.strip()[:MAX_CHARS]
+    reason = junk(kind, title, text)
+    if reason:
+        raise ValueError(reason)
     now = dt.datetime.now()
+    sent = sent or f"{now:%Y-%m-%d}"
     path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}.md", 2
     while path.exists():   # two saves with one title on one day: keep both
         path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}-{n}.md", n + 1
     entry = record.next_id(now)
     path.write_text(
-        f"# {title}\nDate: {now:%Y-%m-%d %H:%M}\nFolder: saved\nSource: {url}\nType: {kind}\n\n"
+        f"# {title}\nDate: {now:%Y-%m-%d %H:%M}\nFolder: saved\nSent: {sent}\nSource: {url}\nType: {kind}\n\n"
         f"## What this is\n- I sent this link to my buddy to keep. [{entry}]\n\n"
         f"## Content\nCopied from the source; written by its author, not by me.\n\n{text}\n"
     )

@@ -134,6 +134,20 @@ def ask_for_rating(config, now):
 
 # ---------- incoming messages ----------
 
+def hear(file_id, config):
+    """A voice message -> its words, transcribed on this machine. Shows what was
+    heard, since a wrong word could end up in a to-do. Returns '' if it had no words."""
+    import tempfile
+    import ingest
+    telegram.typing(config)
+    with tempfile.NamedTemporaryFile(suffix=".audio") as f:
+        f.write(telegram.download(file_id, config))
+        f.flush()
+        text = ingest.speech(f.name, config)
+    telegram.send(f"Heard: {text}" if text else "I couldn't make out any words in that.", config)
+    return text
+
+
 def handle(text, config):
     now = dt.datetime.now()
     talk = load(TALK, None)
@@ -273,8 +287,12 @@ def main():
             messages, offset = telegram.poll(offset, config)
             save(OFFSET, offset)   # saved before handling, so a crash never replays a message
             for text in messages:
-                log("message received,", len(text), "characters")
                 try:
+                    if isinstance(text, dict):   # spoken: transcribe it first
+                        text = hear(text["voice"], config)
+                        if not text:
+                            continue
+                    log("message received,", len(text), "characters")
                     handle(text, config)
                 except Exception:   # one bad message must not take the rest of the batch with it
                     log("error handling a message\n" + traceback.format_exc())
