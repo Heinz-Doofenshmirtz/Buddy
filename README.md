@@ -29,22 +29,73 @@ every built-in tool switched off, and `tools_server.py` as the only source of
 tools: `search`, and four day-file writes.
 
 ```
-phone (Telegram) <-> daemon.py
-                       |- a text with a link    -> ingest.py -> saved/ note -> "Saved: <title>"
-                       |- any other text        -> buddy.py  -> model + tools_server.py (search, 4 day-file writes)
-                       |- clock: morning        -> calendar_sync.py -> buddy.py (morning text)
-                       |- clock: before a timed event or to-do      -> buddy.py (heads-up)
-                       |- clock: evening        -> "Ready to wrap up the day?"
-                       |- clock: chat gone quiet -> "How did I do?" -> improve.py -> learned tasks and rules
-                                                                              (added to the instructions next time)
-
-memory.db   <- adapters.py: notes, ChatGPT export, folders of documents (all searched the same way)
-
-notes folder (markdown)
-  days/YYYY-MM-DD.md   calendar, to-do, running update, reflection   <- the only files the buddy writes
-  saved/               links turned into text                         <- written by ingest.py
-  everything else      read through memory.py search, never whole
+                          YOUR PHONE (Telegram)
+                                   │
+                                   ▼
+ ┌────────────────────────── daemon.py ──────────────────────────┐
+ │  always running, no model calls while idle                    │
+ │                                                               │
+ │  INCOMING TEXT                     THE CLOCK                  │
+ │  ├─ a link ──────► ingest.py       ├─ morning text            │
+ │  ├─ a rating ────► improve.py      ├─ heads-up before a time  │
+ │  ├─ /lessons, /forget              ├─ evening sit-down        │
+ │  └─ anything else ─┐               ├─ hourly calendar sync    │
+ │                    │               └─ chat gone quiet:        │
+ │                    │                  "How did I do?"         │
+ └────────────────────┼──────────────────────────────────────────┘
+                      ▼
+                  buddy.py ── builds the prompt: today, yesterday,
+                      │       tomorrow, recent chat, learned rules
+                      ▼
+              Claude (no shell, no file access)
+                      │  five tools only
+                      ▼
+               tools_server.py
+          ┌───────────┴────────────┐
+          ▼                        ▼
+      memory.py                 day.py
+   search the notes       add to-do · done · update · reflect
+          │                        │
+          ▼                        ▼
+   state/memory.db          notes/days/YYYY-MM-DD.md
+          ▲
+   adapters.py ◄── notes · saved/ links · ChatGPT export · document folders
 ```
+
+The notes folder is plain markdown. `days/` holds one file per day (calendar,
+to-do, running update, reflection) and is the only place the model can write.
+`saved/` holds links turned into text, written by `ingest.py`. Everything else
+is read through search, never whole.
+
+### Features
+
+| Feature | What it does | Where |
+|---|---|---|
+| Morning text | Your calendar and to-dos, written for you | `daemon.py`, `buddy.py` |
+| Heads-ups | A nudge before anything with a time | `daemon.py` |
+| Evening sit-down | Takes tomorrow's to-dos and a reflection | `day.py` |
+| Answers | Replies from your notes, found by search | `memory.py` |
+| Calendar | Reads a Google Calendar feed hourly | `calendar_sync.py` |
+| Link saving | Articles, PDFs, X posts | `ingest.py` |
+| Video transcripts | YouTube, Instagram reels, TikTok | `ingest.py` |
+| Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
+
+### Dependencies
+
+| Library | Used for |
+|---|---|
+| [Claude Code](https://claude.com/claude-code) CLI | Writing every message |
+| `icalendar`, `recurring-ical-events` | Reading the calendar, including repeating events |
+| `trafilatura` | Pulling the readable text out of a web page |
+| `youtube-transcript-api` | YouTube captions |
+| `yt-dlp` | Downloading a video's audio |
+| `faster-whisper` | Turning speech into text on your machine |
+| `pypdf` | Reading PDFs |
+| `ffmpeg` (system) | Decoding audio |
+| SQLite FTS5 (in Python) | The search index |
+
+Telegram, the tool server and the search use nothing beyond Python's standard
+library.
 
 Three ideas hold it together:
 
