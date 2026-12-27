@@ -22,6 +22,14 @@ import zipfile
 from xml.etree import ElementTree
 
 SKIP_NOTES = {"CLAUDE.md", "LOG.md", "INDEX.md"}   # rules and indexes, not memories
+SKIP_FOLDERS = {"exports"}                         # raw exports live here; their own adapters read them
+
+
+def note_paths(folder):
+    """The markdown notes in the notes folder, leaving out rule files and raw exports."""
+    folder = pathlib.Path(folder).expanduser()
+    return sorted(p for p in folder.rglob("*.md")
+                  if p.name not in SKIP_NOTES and p.relative_to(folder).parts[0] not in SKIP_FOLDERS)
 
 
 # ---------- me: the notes folder ----------
@@ -38,9 +46,7 @@ def note_date(path, text):
 def me(folder):
     """Markdown notes. One document per file, one section per '## heading'."""
     folder = pathlib.Path(folder).expanduser()
-    for path in sorted(folder.rglob("*.md")):
-        if path.name in SKIP_NOTES:
-            continue
+    for path in note_paths(folder):
         text = path.read_text(errors="replace")
         rel = str(path.relative_to(folder))
         title = re.search(r"^# (.+)$", text, re.M)

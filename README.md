@@ -84,12 +84,13 @@ Run it:
 
 Add more sources to the same database:
 
-    python3 memory.py add chatgpt ~/BuddyData/chatgpt        # folder holding conversations.json
-    python3 memory.py add files ~/BuddyData/google/Takeout/Drive --source google-drive
+    python3 memory.py add chatgpt ~/Me/exports/chatgpt        # folder holding conversations.json
+    python3 memory.py add files ~/Me/exports/google/Takeout/Drive --source google-drive
     python3 memory.py stats
     python3 memory.py search "what did I think about X" --source chatgpt
 
-Keep exports outside this folder so they can never be committed by mistake.
+Raw exports go in an `exports/` folder inside your notes folder. The notes
+adapter skips that folder; each export is read by its own adapter instead.
 To experiment on a copy, set `BUDDY_RECORD=/path/to/notes` and `BUDDY_DB=/path/to/test.db`.
 
 ## Talking to it

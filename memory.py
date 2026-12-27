@@ -2,8 +2,8 @@
 """Memory: the retrieval half of the buddy. One local database, many sources.
 
     python3 memory.py add me                          # the notes folder (also happens by itself)
-    python3 memory.py add chatgpt ~/BuddyData/chatgpt # a ChatGPT export
-    python3 memory.py add files ~/BuddyData/google/Takeout/Drive --source google-drive
+    python3 memory.py add chatgpt ~/Me/exports/chatgpt # a ChatGPT export
+    python3 memory.py add files ~/Me/exports/google/Takeout/Drive --source google-drive
     python3 memory.py search "what is a good life" --source chatgpt -k 5
     python3 memory.py search "forg3t offer" --since 2026-11-01
     python3 memory.py stats
@@ -153,7 +153,7 @@ def sync_notes():
     record = settings.load()["record"]
     counts = add(adapters.me(record), prune_sources=("me", "saved"))
     db = connect()
-    newest = max((p.stat().st_mtime for p in record.rglob("*.md")), default=0)
+    newest = max((p.stat().st_mtime for p in adapters.note_paths(record)), default=0)
     db.execute("INSERT OR REPLACE INTO meta VALUES ('notes_mtime', ?)", (str(newest),))
     db.commit()
     return counts
@@ -166,7 +166,7 @@ def notes_stale():
     record = settings.load()["record"]
     db = connect()
     row = db.execute("SELECT value FROM meta WHERE key = 'notes_mtime'").fetchone()
-    paths = [p for p in record.rglob("*.md") if p.name not in adapters.SKIP_NOTES]
+    paths = adapters.note_paths(record)
     indexed = db.execute("SELECT COUNT(*) FROM documents WHERE source IN ('me', 'saved')").fetchone()[0]
     newest = max((p.stat().st_mtime for p in paths), default=0)
     return row is None or newest > float(row[0]) or indexed != len(paths)
