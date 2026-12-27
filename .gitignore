@@ -1,0 +1,6 @@
+# personal data never leaves this machine
+config.json
+state/
+
+__pycache__/
+.DS_Store
