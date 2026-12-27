@@ -157,3 +157,7 @@ Text sent to the model goes through your own Claude Code login.
   hours is sent when the machine wakes.
 - Search matches words, not meaning.
 - Instagram gives a caption at best; there is no video transcription yet.
+
+## License
+
+MIT. See `LICENSE`.
