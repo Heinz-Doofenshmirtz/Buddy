@@ -40,7 +40,7 @@ class BuddyCase(unittest.TestCase):
 class DayFile(BuddyCase):
     def test_writes_land_in_the_right_sections_and_are_logged(self):
         today, tomorrow = self.day.today(), self.day.today() + dt.timedelta(days=1)
-        self.day.add_todo("Email Luke", tomorrow, "14:00")
+        self.day.add_todo("Email Sam", tomorrow, "14:00")
         self.day.add_todo("Finish problem set", today)
         self.day.add_update("started the daemon", today)
         self.day.add_reflection("Good morning, lost the afternoon", today)
@@ -48,7 +48,7 @@ class DayFile(BuddyCase):
         self.assertIn("- [ ] Finish problem set [S-", self.day.get_section(text, "To-do"))
         self.assertIn("started the daemon", self.day.get_section(text, "Running update"))
         self.assertIn("lost the afternoon", self.day.get_section(text, "Reflection"))
-        self.assertIn("- [ ] 14:00 Email Luke", self.day.day_path(tomorrow).read_text())
+        self.assertIn("- [ ] 14:00 Email Sam", self.day.day_path(tomorrow).read_text())
         log = (self.record / "LOG.md").read_text()
         self.assertEqual(log.count("from: buddy (telegram)"), 4)
         ids = [line.split(" · ")[0] for line in log.splitlines() if line.startswith("- S-")]
@@ -67,10 +67,10 @@ class DayFile(BuddyCase):
         today = self.day.today()
         path = self.day.ensure(today)
         path.write_text(self.day.set_section(path.read_text(), "Calendar", "- 09:00–10:00 Gym\n- All day: Break"))
-        self.day.add_todo("Email Luke", today, "14:00")
+        self.day.add_todo("Email Sam", today, "14:00")
         self.day.add_todo("No time on this one", today)
         self.assertEqual([(t.hour, label, kind) for t, label, kind in self.day.timed_items(path)],
-                         [(9, "Gym", "event"), (14, "Email Luke", "to-do")])
+                         [(9, "Gym", "event"), (14, "Email Sam", "to-do")])
 
     def test_rollover_carries_open_todos_once_into_a_file_made_early(self):
         today, yesterday = self.day.today(), self.day.today() - dt.timedelta(days=1)
