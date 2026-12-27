@@ -1,7 +1,18 @@
 {
   "name": "Your name",
   "record": "~/Me",
-  "channel": "print",
-  "imessage_handle": null,
-  "model": "sonnet"
+  "channel": "telegram",
+  "telegram_token": null,
+  "telegram_chat_id": null,
+  "ical_url": null,
+  "morning_time": "07:30",
+  "evening_time": "21:30",
+  "headsup_minutes": 30,
+  "quiet_hours": [
+    "22:30",
+    "07:00"
+  ],
+  "max_calls_per_day": 40,
+  "model": "sonnet",
+  "imessage_handle": null
 }

@@ -1,20 +1,26 @@
 #!/usr/bin/env python3
 """Day file: one note per day in <notes folder>/days, holding the calendar, the
-to-do list and a running update of what you are doing.
+to-do list, a running update of what you are doing, and a reflection.
 
-    python3 day.py            # create today's file if missing, print its path
-    python3 day.py --show     # print today's file
+    python3 day.py                                   # create today's file if missing, print its path
+    python3 day.py show [--date tomorrow]
+    python3 day.py add-todo "call the bank" [--date tomorrow] [--time 14:00]
+    python3 day.py done "bank"                       # tick the open to-do containing "bank"
+    python3 day.py update "finished the problem set"
+    python3 day.py reflect "good focus in the morning, lost the afternoon" [--date today]
 
 A new day starts with the to-dos left unchecked on the most recent earlier day.
+The four write commands are the only way the buddy changes anything.
 """
 import argparse
 import datetime as dt
-import pathlib
 import re
 
+import record
 import settings
 
 DAYS = settings.load()["record"] / "days"
+EMPTY = "- Nothing recorded."
 
 TEMPLATE = """# {weekday} {date}
 Folder: days
@@ -38,11 +44,45 @@ def previous_day_file(day):
     return earlier[-1] if earlier else None
 
 
+def get_section(text, name):
+    m = re.search(rf"^## {re.escape(name)}\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    return m.group(1).strip("\n") if m else None
+
+
+def set_section(text, name, body):
+    """Replace a section's body, or add the section at the end if it is missing."""
+    block = f"## {name}\n{body.strip()}\n\n" if body.strip() else f"## {name}\n\n"
+    if get_section(text, name) is None:
+        return text.rstrip("\n") + "\n\n" + block.rstrip("\n") + "\n"
+    out = re.sub(rf"^## {re.escape(name)}\n.*?(?=^## |\Z)", lambda _: block, text, flags=re.M | re.S)
+    return out.rstrip("\n") + "\n"
+
+
+def add_line(path, section, line):
+    text = path.read_text()
+    lines = [l for l in (get_section(text, section) or "").splitlines() if l.strip() and l.strip() != EMPTY]
+    path.write_text(set_section(text, section, "\n".join(lines + [line])))
+
+
 def open_todos(path):
     """Unchecked '- [ ]' lines from a day's To-do section."""
+    return [l for l in (get_section(path.read_text(), "To-do") or "").splitlines() if l.startswith("- [ ]")]
+
+
+def timed_items(path):
+    """(time, label, kind) for calendar events and open to-dos that start with HH:MM."""
     text = path.read_text()
-    m = re.search(r"^## To-do\n(.*?)(?=^## |\Z)", text, re.M | re.S)
-    return [line for line in (m.group(1).splitlines() if m else []) if line.startswith("- [ ]")]
+    items = []
+    for line in (get_section(text, "Calendar") or "").splitlines():
+        m = re.match(r"- (\d{1,2}):(\d{2})\S*\s+(.+)", line)
+        if m:
+            items.append((dt.time(int(m.group(1)), int(m.group(2))), m.group(3).strip(), "event"))
+    for line in open_todos(path):
+        m = re.match(r"- \[ \] (\d{1,2}):(\d{2})\s+(.+)", line)
+        if m:
+            label = re.sub(r"\s*\[S-[\d-]+\]\s*$", "", m.group(3)).strip()
+            items.append((dt.time(int(m.group(1)), int(m.group(2))), label, "to-do"))
+    return sorted(items)
 
 
 def ensure(day):
@@ -55,18 +95,92 @@ def ensure(day):
     path.write_text(TEMPLATE.format(
         weekday=f"{day:%A}",
         date=f"{day:%Y-%m-%d}",
-        calendar="- Nothing recorded.",
-        todo="\n".join(carried) if carried else "- Nothing recorded.",
+        calendar=EMPTY,
+        todo="\n".join(carried) if carried else EMPTY,
     ))
     return path
 
 
+def parse_date(word):
+    today = dt.date.today()
+    if word in (None, "", "today"):
+        return today
+    if word == "tomorrow":
+        return today + dt.timedelta(days=1)
+    return dt.date.fromisoformat(word)
+
+
+def clean(text):
+    return " ".join(text.split())
+
+
+# ---------- the four writes ----------
+
+def add_todo(text, day, time=None):
+    path, entry = ensure(day), record.next_id()
+    when = f"{time} " if time else ""
+    add_line(path, "To-do", f"- [ ] {when}{clean(text)} [{entry}]")
+    record.log(entry, "said", f"days/{path.name}", f"To-do added: {when}{clean(text)}", "telegram")
+    return f"added to {path.stem}: {when}{clean(text)}"
+
+
+def mark_done(match, day):
+    path = ensure(day)
+    hits = [l for l in open_todos(path) if match.lower() in l.lower()]
+    if len(hits) != 1:
+        listing = "\n".join(open_todos(path)) or "(no open to-dos)"
+        return f"{len(hits)} open to-dos match '{match}'; nothing changed. Open to-dos:\n{listing}"
+    entry = record.next_id()
+    path.write_text(path.read_text().replace(hits[0], hits[0].replace("- [ ]", "- [x]", 1), 1))
+    label = re.sub(r"\s*\[S-[\d-]+\]\s*$", "", hits[0][6:])
+    record.log(entry, "said", f"days/{path.name}", f"To-do done: {label}", "telegram")
+    return f"ticked: {label}"
+
+
+def add_update(text, day):
+    path, entry = ensure(day), record.next_id()
+    add_line(path, "Running update", f"- {dt.datetime.now():%H:%M} {clean(text)} [{entry}]")
+    record.log(entry, "said", f"days/{path.name}", clean(text), "telegram")
+    return f"update added to {path.stem}"
+
+
+def add_reflection(text, day):
+    path, entry = ensure(day), record.next_id()
+    add_line(path, "Reflection", f"- {clean(text)} [{entry}]")
+    record.log(entry, "said", f"days/{path.name}", f"Reflection: {clean(text)}", "telegram")
+    return f"reflection saved to {path.stem}"
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--show", action="store_true")
+    sub = ap.add_subparsers(dest="cmd")
+    for name in ("show", "add-todo", "done", "update", "reflect"):
+        p = sub.add_parser(name)
+        if name != "show":
+            p.add_argument("text")
+        p.add_argument("--date", default="today", help="today, tomorrow or YYYY-MM-DD")
+        if name == "add-todo":
+            p.add_argument("--time", help="HH:MM, for a to-do tied to a time")
+    ap.add_argument("--show", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args()
-    path = ensure(dt.date.today())
-    print(path.read_text() if args.show else path)
+
+    if args.cmd is None:
+        path = ensure(dt.date.today())
+        print(path.read_text() if args.show else path)
+        return
+    day = parse_date(args.date)
+    if args.cmd == "show":
+        print(ensure(day).read_text())
+    elif args.cmd == "add-todo":
+        if args.time and not re.fullmatch(r"\d{1,2}:\d{2}", args.time):
+            ap.error("--time must be HH:MM")
+        print(add_todo(args.text, day, args.time))
+    elif args.cmd == "done":
+        print(mark_done(args.text, day))
+    elif args.cmd == "update":
+        print(add_update(args.text, day))
+    elif args.cmd == "reflect":
+        print(add_reflection(args.text, day))
 
 
 if __name__ == "__main__":

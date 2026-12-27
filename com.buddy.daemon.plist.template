@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>com.buddy.daemon</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>{{UV}}</string><string>run</string><string>--project</string><string>{{DIR}}</string>
+        <string>python</string><string>{{DIR}}/daemon.py</string>
+    </array>
+    <key>WorkingDirectory</key><string>{{DIR}}</string>
+    <key>EnvironmentVariables</key><dict><key>PATH</key><string>{{PATH}}</string></dict>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ThrottleInterval</key><integer>30</integer>
+    <key>StandardOutPath</key><string>{{DIR}}/state/daemon.log</string>
+    <key>StandardErrorPath</key><string>{{DIR}}/state/daemon.log</string>
+</dict>
+</plist>

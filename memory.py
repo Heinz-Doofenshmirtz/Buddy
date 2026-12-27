@@ -22,6 +22,7 @@ import argparse
 import pathlib
 import re
 import sqlite3
+import textwrap
 
 import settings
 
@@ -47,13 +48,20 @@ def note_date(path, text):
 
 
 def split_long(body):
-    """Cut a long section into pieces under MAX_CHARS, breaking only between lines."""
+    """Cut a long section into pieces under MAX_CHARS, breaking between lines.
+
+    A single line longer than MAX_CHARS (a transcript, a dense paragraph) is first
+    wrapped at word boundaries, so no chunk is ever much larger than the limit.
+    """
     pieces, current = [], ""
     for line in body.splitlines():
-        if current and len(current) + len(line) > MAX_CHARS:
-            pieces.append(current.strip())
-            current = ""
-        current += line + "\n"
+        if len(line) > MAX_CHARS:
+            line = "\n".join(textwrap.wrap(line, MAX_CHARS, break_long_words=False))
+        for part in line.split("\n"):
+            if current and len(current) + len(part) > MAX_CHARS:
+                pieces.append(current.strip())
+                current = ""
+            current += part + "\n"
     if current.strip():
         pieces.append(current.strip())
     return pieces

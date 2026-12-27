@@ -1,33 +1,79 @@
 # buddy
 
-An agent that texts you about your day, the way a friend who lives with you
-would, and answers when you check in. It runs on a trigger, not on a prompt.
+An assistant that lives on your phone and knows your notes. It texts you in the
+morning with what your day looks like, gives you a heads-up before things with
+a time, sits down with you at night to plan tomorrow, and keeps any link you
+send it. It runs on triggers, not only on prompts.
 
-It never reads all of your notes. It is handed today's day file, and for
-anything else it has to search. Search is its only tool, so it cannot open or
-change files.
+It never reads all of your notes. It is handed the day files around today, and
+for anything else it has to search. The only thing it can change is a day
+file, through four commands.
 
-## Parts
+## How it works
 
-- `memory.py`: retrieval. Splits a folder of markdown notes into chunks and
-  ranks them by keyword match (SQLite FTS5, BM25). Vector search comes next.
-- `day.py`: the day file. One markdown note per day with a calendar, a to-do
-  list and a running update; unfinished to-dos carry over.
-- `buddy.py`: runs the Claude Code CLI with `BUDDY.md` as its instructions and
-  the search command as its only tool, then delivers the message.
-- `BUDDY.md`: who the buddy is and how it talks. Edit this to change its voice.
+One small process (`daemon.py`) waits for Telegram messages and watches the
+clock. While nothing is happening it makes no model calls. When there is
+something to say, it runs the Claude Code CLI with `BUDDY.md` as instructions
+and an allow-list of exactly five commands: search, and four day-file writes.
+
+| File | What it does |
+|---|---|
+| `memory.py` | Retrieval. Splits a folder of markdown notes into chunks and ranks them by keyword (SQLite FTS5, BM25). Vector search comes next. |
+| `ingest.py` | Turns a link into a searchable note: articles, YouTube transcripts, X posts, PDFs, Instagram captions. One extractor per source, all returning the same shape. |
+| `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
+| `calendar_sync.py` | Copies events from a private iCal link into the day files. |
+| `buddy.py` | Builds the trigger, calls the model, returns the text. |
+| `daemon.py` | The always-on loop: messages in, scheduled texts out. |
+| `telegram.py` | Sending and long polling. No server or open port. |
+| `record.py` | Log IDs and log lines for everything written into the notes. |
+| `BUDDY.md` | Who the buddy is and how it talks. Edit this to change its voice. |
 
 ## Setup
 
-Needs Python 3.10+ and the [Claude Code](https://claude.com/claude-code) CLI. No other dependencies.
+Needs macOS or Linux, [uv](https://docs.astral.sh/uv/) and the
+[Claude Code](https://claude.com/claude-code) CLI, signed in.
 
-    cp config.example.json config.json    # then set your name, notes folder and channel
+    cp config.example.json config.json
+    uv sync
+
+1. In Telegram, message @BotFather, send `/newbot`, and put the token it gives
+   you in `config.json` as `telegram_token`.
+2. Send your new bot any message, run `python3 telegram.py who`, and put your
+   chat id in `config.json` as `telegram_chat_id`. The bot ignores every other chat.
+3. Optional: Google Calendar -> Settings -> your calendar -> "Secret address in
+   iCal format" -> `ical_url`.
+4. Set `name`, `record` (your notes folder), `morning_time`, `evening_time`.
+
+Try it without sending anything:
+
     python3 memory.py build
     python3 buddy.py morning --dry-run
     python3 buddy.py reply "what's on today?" --dry-run
 
-Channels: `print` (default), `notify` (macOS notification), `imessage` (macOS
-Messages; set `imessage_handle`).
+Run it:
 
-Your `config.json` and everything under `state/` (the search index and the log
-of messages) stay on your machine and are ignored by git.
+    uv run python daemon.py     # in the foreground
+    ./install.sh                # macOS: as a service that starts at login and restarts itself
+
+To experiment on a copy of your notes, set `BUDDY_RECORD=/path/to/copy`.
+
+## Talking to it
+
+- Any text: it answers from your day files and notes.
+- A link: it saves the page, video transcript, post or PDF into `saved/`.
+- At night it asks how the day went; answer in your own words and it files
+  tomorrow's to-dos and your reflection.
+- `/good` or `/bad` rates its last message.
+
+## Privacy
+
+`config.json` (token, chat id, calendar link) and everything under `state/`
+(search index, chat log, run log) stay on your machine and are ignored by git.
+Text sent to the model goes through your own Claude Code login.
+
+## Limits
+
+- It runs only while the machine is awake. A morning text missed by up to four
+  hours is sent when the machine wakes.
+- Search matches words, not meaning.
+- Instagram gives a caption at best; there is no video transcription yet.
