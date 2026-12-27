@@ -42,6 +42,7 @@ import datetime as dt
 import email.message
 import email.utils
 import hashlib
+import html
 import http.server
 import json
 import os
@@ -198,7 +199,9 @@ def _text(payload):
             walk(child)
 
     walk(payload)
-    return found.get("text/plain") or adapters.strip_html(found.get("text/html", ""))
+    if "text/plain" in found:
+        return html.unescape(found["text/plain"])   # some senders leave &#39; and the like in plain text
+    return adapters.strip_html(found.get("text/html", ""))
 
 
 def _own_words(text):
