@@ -35,6 +35,8 @@ phone (Telegram) <-> daemon.py
                        |- clock: morning        -> calendar_sync.py -> buddy.py (morning text)
                        |- clock: before a timed event or to-do      -> buddy.py (heads-up)
                        |- clock: evening        -> "Ready to wrap up the day?"
+                       |- clock: chat gone quiet -> "How did I do?" -> improve.py -> learned tasks and rules
+                                                                              (added to the instructions next time)
 
 memory.db   <- adapters.py: notes, ChatGPT export, folders of documents (all searched the same way)
 
