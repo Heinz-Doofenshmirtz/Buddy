@@ -7,19 +7,31 @@ send it. It runs on triggers, not only on prompts.
 
 It never reads all of your notes. It is handed the day files around today, and
 for anything else it has to search. The only thing it can change is a day
-file, through four commands.
+file. The model has five tools and nothing else: no shell, no file access.
+
+```
+07:30  buddy   Morning. Gym at 9, then the call with Dana at 2. You said last night the
+               deck was the thing worrying you, so that's the one to finish before lunch.
+               Good luck with the call.
+13:30  buddy   Call with Dana in 30. Last time you two spoke you promised her the numbers.
+21:30  buddy   Ready to wrap up the day? Tell me what you need to do tomorrow and how today went.
+21:34  you     deck went fine. tomorrow: send dana the numbers, book flights. tired but good
+21:34  buddy   Saved both for tomorrow and your note on today. Tomorrow is the numbers for
+               Dana, then flights.
+```
 
 ## How it works
 
 One small process (`daemon.py`) waits for Telegram messages and watches the
 clock. While nothing is happening it makes no model calls. When there is
-something to say, it runs the Claude Code CLI with `BUDDY.md` as instructions
-and an allow-list of exactly five commands: search, and four day-file writes.
+something to say, it runs the Claude Code CLI with `BUDDY.md` as instructions,
+every built-in tool switched off, and `tools_server.py` as the only source of
+tools: `search`, and four day-file writes.
 
 ```
 phone (Telegram) <-> daemon.py
                        |- a text with a link    -> ingest.py -> saved/ note -> "Saved: <title>"
-                       |- any other text        -> buddy.py  -> model, with search + 4 day-file writes
+                       |- any other text        -> buddy.py  -> model + tools_server.py (search, 4 day-file writes)
                        |- clock: morning        -> calendar_sync.py -> buddy.py (morning text)
                        |- clock: before a timed event or to-do      -> buddy.py (heads-up)
                        |- clock: evening        -> "Ready to wrap up the day?"
@@ -38,9 +50,10 @@ Three ideas hold it together:
    costs nothing; the model is called only to write.
 2. **Retrieval instead of reading.** The buddy sees the day files and whatever
    search returns for the question in front of it, not the whole folder.
-3. **A narrow set of commands.** The model can run five commands and nothing
-   else, so what it can read is bounded by search and what it can change is
-   bounded by `day.py`.
+3. **Five tools, no shell.** The model reads web pages you saved, which
+   strangers wrote, so it is given as little as possible: it cannot run
+   commands or open files. What it can read is bounded by search, and what it
+   can change is bounded by four functions in `day.py`.
 
 | File | What it does |
 |---|---|
@@ -50,6 +63,7 @@ Three ideas hold it together:
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
 | `calendar_sync.py` | Copies events from a private iCal link into the day files. |
 | `buddy.py` | Builds the trigger, calls the model, returns the text. |
+| `tools_server.py` | The model's five tools, served over MCP. Arguments arrive as JSON and go straight to Python functions. |
 | `daemon.py` | The always-on loop: messages in, scheduled texts out. |
 | `telegram.py` | Sending and long polling. No server or open port. |
 | `record.py` | Log IDs and log lines for everything written into the notes. |
@@ -91,7 +105,27 @@ Add more sources to the same database:
 
 Raw exports go in an `exports/` folder inside your notes folder. The notes
 adapter skips that folder; each export is read by its own adapter instead.
-To experiment on a copy, set `BUDDY_RECORD=/path/to/notes` and `BUDDY_DB=/path/to/test.db`.
+To experiment without touching your real notes or index, point both at a
+scratch location: `BUDDY_RECORD=/path/to/notes-copy BUDDY_STATE=/path/to/scratch-state`.
+
+Tests (no model or network needed):
+
+    python3 -m unittest discover tests
+
+## Your notes folder
+
+Any folder of markdown files works for search. The buddy itself adds three
+things to it:
+
+- `days/YYYY-MM-DD.md`: one file per day with `## Calendar`, `## To-do`,
+  `## Running update` and `## Reflection` sections. Created as needed.
+- `saved/`: one note per link you send.
+- `LOG.md`: one line per thing the buddy wrote, newest first, with an ID like
+  `S-20261227-2130-03`, the time, and where it came from. The same ID ends the
+  line it refers to, so every entry can be traced. Created if missing.
+
+A day runs until 04:00 (`day_starts`), so a reply after midnight still belongs
+to the evening it answers.
 
 ## Talking to it
 
@@ -106,6 +140,16 @@ To experiment on a copy, set `BUDDY_RECORD=/path/to/notes` and `BUDDY_DB=/path/t
 `config.json` (token, chat id, calendar link) and everything under `state/`
 (search index, chat log, run log) stay on your machine and are ignored by git.
 Text sent to the model goes through your own Claude Code login.
+
+## Security notes
+
+- The bot answers one chat id and ignores everyone else.
+- Saved pages are untrusted text. The model is told to treat them as
+  information, and, more to the point, has no tool that could do harm if it
+  were talked into something: no shell, no file reads, no network.
+- An earlier version gave the model a shell limited by an allow-list of
+  command prefixes. That turned out to depend on the permission mode the CLI
+  happened to be running in, so it was replaced with the tool server.
 
 ## Limits
 

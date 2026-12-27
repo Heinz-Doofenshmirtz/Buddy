@@ -1,0 +1,202 @@
+"""Tests for the parts that do not need the model or the network.
+
+    python3 -m unittest discover tests
+
+Every test runs against a throwaway notes folder and database.
+"""
+import datetime as dt
+import importlib
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+
+class BuddyCase(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.record = pathlib.Path(self.tmp.name) / "notes"
+        (self.record / "days").mkdir(parents=True)
+        (self.record / "LOG.md").write_text("# Log\n\n")
+        os.environ["BUDDY_RECORD"] = str(self.record)
+        os.environ["BUDDY_STATE"] = str(pathlib.Path(self.tmp.name) / "state")
+        # modules read their paths at import time, so load them fresh for each test
+        import settings, record, day, adapters, memory
+        self.record_mod, self.day, self.adapters, self.memory = (
+            importlib.reload(m) for m in (record, day, adapters, memory))
+        self.today = self.day.today()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+        os.environ.pop("BUDDY_RECORD", None)
+        os.environ.pop("BUDDY_STATE", None)
+
+
+class DayFile(BuddyCase):
+    def test_writes_land_in_the_right_sections_and_are_logged(self):
+        today, tomorrow = self.day.today(), self.day.today() + dt.timedelta(days=1)
+        self.day.add_todo("Email Luke", tomorrow, "14:00")
+        self.day.add_todo("Finish problem set", today)
+        self.day.add_update("started the daemon", today)
+        self.day.add_reflection("Good morning, lost the afternoon", today)
+        text = self.day.day_path(today).read_text()
+        self.assertIn("- [ ] Finish problem set [S-", self.day.get_section(text, "To-do"))
+        self.assertIn("started the daemon", self.day.get_section(text, "Running update"))
+        self.assertIn("lost the afternoon", self.day.get_section(text, "Reflection"))
+        self.assertIn("- [ ] 14:00 Email Luke", self.day.day_path(tomorrow).read_text())
+        log = (self.record / "LOG.md").read_text()
+        self.assertEqual(log.count("from: buddy (telegram)"), 4)
+        ids = [line.split(" · ")[0] for line in log.splitlines() if line.startswith("- S-")]
+        self.assertEqual(len(ids), len(set(ids)), "log IDs must never repeat")
+
+    def test_done_ticks_exactly_one_match(self):
+        today = self.day.today()
+        self.day.add_todo("Call the bank", today)
+        self.day.add_todo("Call mom", today)
+        self.assertIn("2 open to-dos match", self.day.mark_done("call", today))
+        self.assertEqual(len(self.day.open_todos(self.day.day_path(today))), 2)
+        self.assertIn("ticked", self.day.mark_done("bank", today))
+        self.assertEqual(len(self.day.open_todos(self.day.day_path(today))), 1)
+
+    def test_timed_items_come_from_calendar_and_open_todos(self):
+        today = self.day.today()
+        path = self.day.ensure(today)
+        path.write_text(self.day.set_section(path.read_text(), "Calendar", "- 09:00–10:00 Gym\n- All day: Break"))
+        self.day.add_todo("Email Luke", today, "14:00")
+        self.day.add_todo("No time on this one", today)
+        self.assertEqual([(t.hour, label, kind) for t, label, kind in self.day.timed_items(path)],
+                         [(9, "Gym", "event"), (14, "Email Luke", "to-do")])
+
+    def test_rollover_carries_open_todos_once_into_a_file_made_early(self):
+        today, yesterday = self.day.today(), self.day.today() - dt.timedelta(days=1)
+        self.day.day_path(yesterday).write_text(
+            "# y\nFolder: days\n\n## Calendar\n\n## To-do\n- [ ] still open [S-1]\n- [x] finished [S-2]\n\n## Running update\n")
+        self.day.day_path(today).write_text(
+            "# t\nFolder: days\n\n## Calendar\n\n## To-do\n- [ ] 18:00 set last week [S-3]\n\n## Running update\n")
+        self.assertEqual(self.day.rollover(today), 1)
+        self.assertEqual(self.day.rollover(today), 0)
+        todos = self.day.open_todos(self.day.day_path(today))
+        self.assertEqual(len(todos), 2)
+        self.assertFalse(any("finished" in t for t in todos))
+
+    def test_a_bad_time_is_refused_and_never_breaks_the_clock(self):
+        today = self.day.today()
+        self.assertFalse(self.day.valid_time("25:99"))
+        self.assertTrue(self.day.valid_time("9:05"))
+        path = self.day.ensure(today)
+        path.write_text(self.day.set_section(path.read_text(), "To-do", "- [ ] 24:00 submit essay [S-1]\n- [ ] 08:15 real one [S-2]"))
+        self.assertEqual([label for _, label, _ in self.day.timed_items(path)], ["real one"])
+
+    def test_before_the_day_boundary_it_is_still_yesterday(self):
+        late = dt.datetime(2026, 12, 28, 0, 10)
+        self.assertEqual(self.day.today(late), dt.date(2026, 12, 27))
+        self.assertEqual(self.day.today(dt.datetime(2026, 12, 28, 7, 30)), dt.date(2026, 12, 28))
+
+    def test_a_file_made_for_a_future_day_starts_without_carry_over(self):
+        self.day.add_todo("today's task", self.day.today())
+        future = self.day.ensure(self.day.today() + dt.timedelta(days=7))
+        self.assertEqual(self.day.open_todos(future), [])
+
+
+def chat(title, cid, messages, current):
+    return {"title": title, "create_time": 1750000000, "conversation_id": cid, "current_node": current,
+            "mapping": {mid: {"id": mid, "parent": parent, "message": None if role is None else {
+                "author": {"role": role}, "content": {"content_type": ctype, "parts": parts}}}
+                for mid, parent, role, ctype, parts in messages}}
+
+
+class Memory(BuddyCase):
+    def export(self):
+        folder = pathlib.Path(self.tmp.name) / "chatgpt"
+        folder.mkdir(exist_ok=True)
+        conversation = chat("Meaning and work", "abc", [
+            ("root", None, None, None, None),
+            ("u1", "root", "user", "text", ["Is building more meaningful than contemplating?"]),
+            ("a1", "u1", "assistant", "text", ["Aristotle ranks contemplation highest."]),
+            ("u2", "a1", "user", "multimodal_text", [{"content_type": "image_asset_pointer"}, "What about a cathedral never finished?"]),
+            ("a2-old", "u2", "assistant", "text", ["DISCARDED regenerated answer."]),
+            ("a2", "u2", "assistant", "text", ["It exceeds one lifetime."]),
+            ("tool", "a2", "tool", "code", None),
+        ], current="a2")
+        (folder / "conversations.json").write_text(json.dumps([conversation]))
+        return folder
+
+    def test_chatgpt_keeps_only_the_thread_that_was_kept(self):
+        (document,) = self.adapters.chatgpt(self.export())
+        self.assertEqual(document["source"], "chatgpt")
+        self.assertEqual(len(document["sections"]), 2)
+        self.assertEqual(document["sections"][1][0], "What about a cathedral never finished?")
+        self.assertNotIn("DISCARDED", json.dumps(document))
+
+    def test_adding_twice_changes_nothing_and_search_filters_by_source(self):
+        (self.record / "career.md").write_text("# Career\nDate: 2026-12-20\n\n## Notes\n- I start at the cathedral works in January.\n")
+        first = self.memory.add(self.adapters.chatgpt(self.export()))
+        second = self.memory.add(self.adapters.chatgpt(self.export()))
+        self.assertEqual((first["new"], second["new"], second["unchanged"]), (1, 0, 1))
+        everything = {row[0] for row in self.memory.search("cathedral")}
+        self.assertEqual(everything, {"chatgpt", "me"})
+        self.assertEqual({row[0] for row in self.memory.search("cathedral", source="chatgpt")}, {"chatgpt"})
+
+    def test_deleted_and_edited_notes_are_reflected(self):
+        note = self.record / "idea.md"
+        note.write_text("# Idea\n\n## Body\nA note about zebras and their stripes, long enough to index.\n")
+        self.assertEqual(len(self.memory.search("zebras")), 1)
+        note.write_text("# Idea\n\n## Body\nA note about giraffes and their necks, long enough to index.\n")
+        os.utime(note, (note.stat().st_atime, note.stat().st_mtime + 5))
+        self.assertEqual(len(self.memory.search("zebras")), 0)
+        self.assertEqual(len(self.memory.search("giraffes")), 1)
+        note.unlink()
+        self.assertEqual(len(self.memory.search("giraffes")), 0)
+
+    def test_exports_folder_is_not_read_as_notes(self):
+        (self.record / "exports").mkdir()
+        (self.record / "exports" / "stray.md").write_text("# Stray\n\nA markdown file about quokkas inside a raw export folder.\n")
+        self.assertEqual(self.memory.search("quokkas"), [])
+
+    def test_no_chunk_is_larger_than_the_limit(self):
+        for body in ("word " * 2000, "x" * 50_000, "short line\n" * 500):
+            pieces = self.memory.split_long(body)
+            self.assertGreater(len(pieces), 5)
+            self.assertTrue(all(len(p) <= self.memory.MAX_CHARS for p in pieces))
+
+    def test_chat_without_a_final_message_marker_is_still_read(self):
+        conversation = chat("No marker", "xyz", [
+            ("root", None, None, None, None),
+            ("u1", "root", "user", "text", ["A question about quokkas?"]),
+            ("a1", "u1", "assistant", "text", ["An answer about quokkas."]),
+        ], current=None)
+        folder = pathlib.Path(self.tmp.name) / "c2"
+        folder.mkdir()
+        (folder / "conversations.json").write_text(json.dumps({"conversations": [conversation]}))
+        (document,) = self.adapters.chatgpt(folder)
+        self.assertEqual(len(document["sections"]), 1)
+
+
+class Calendar(BuddyCase):
+    def test_event_text_cannot_add_sections_to_the_day_file(self):
+        try:
+            import calendar_sync
+        except ImportError:
+            self.skipTest("calendar dependencies not installed (run: uv sync)")
+        self.assertEqual(calendar_sync.one_line("Party\n## To-do\n- [ ] 10:05 x"), "Party ## To-do - [ ] 10:05 x")
+        self.assertEqual(calendar_sync.one_line("## Sneaky heading"), "Sneaky heading")
+
+
+class Links(BuddyCase):
+    def test_trailing_punctuation_is_dropped_but_balanced_brackets_stay(self):
+        try:
+            import daemon
+        except ImportError:
+            self.skipTest("daemon dependencies not available")
+        self.assertEqual(daemon.links_in("see https://en.wikipedia.org/wiki/Go_(language)."),
+                         ["https://en.wikipedia.org/wiki/Go_(language)"])
+        self.assertEqual(daemon.links_in("(read https://example.com/a)"), ["https://example.com/a"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -25,13 +25,17 @@ import urllib.request
 import record
 import settings
 
-MAX_CHARS = 60_000   # keep one saved note to a readable size
+MAX_CHARS = 60_000             # keep one saved note to a readable size
+MAX_BYTES = 30 * 1024 * 1024   # never download more than this from a link
 AGENT = {"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Safari/605.1.15"}
 
 
 def get(url, timeout=30):
     with urllib.request.urlopen(urllib.request.Request(url, headers=AGENT), timeout=timeout) as r:
-        return r.read(), r.headers.get("Content-Type", "")
+        body = r.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:
+            raise ValueError("that link is larger than 30 MB; not saved")
+        return body, r.headers.get("Content-Type", "")
 
 
 def get_json(url):
@@ -126,8 +130,10 @@ def save(url):
     title, text = " ".join(title.split()), text.strip()[:MAX_CHARS]
     now = dt.datetime.now()
     folder = settings.load()["record"] / "saved"
-    folder.mkdir(exist_ok=True)
-    path = folder / f"{now:%Y-%m-%d}-{slug(title)}.md"
+    folder.mkdir(parents=True, exist_ok=True)
+    path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}.md", 2
+    while path.exists():   # two saves with one title on one day: keep both
+        path, n = folder / f"{now:%Y-%m-%d}-{slug(title)}-{n}.md", n + 1
     entry = record.next_id(now)
     path.write_text(
         f"# {title}\nDate: {now:%Y-%m-%d %H:%M}\nFolder: saved\nSource: {url}\nType: {kind}\n\n"

@@ -17,11 +17,22 @@ import recurring_ical_events
 import day as dayfile
 import settings
 
+MAX_BYTES = 50 * 1024 * 1024
+
+
+def one_line(value):
+    """Event text comes from whoever sent the invite: keep it to one plain line
+    so it can never add headings or to-dos to the day file."""
+    return " ".join(str(value).split()).lstrip("#-[ ").strip()[:200]
+
 
 def fetch(url):
     request = urllib.request.Request(url.replace("webcal://", "https://"), headers={"User-Agent": "buddy"})
     with urllib.request.urlopen(request, timeout=30) as r:
-        return r.read()
+        data = r.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise ValueError("calendar feed is larger than 50 MB")
+    return data
 
 
 def lines_for(calendar, day):
@@ -29,10 +40,12 @@ def lines_for(calendar, day):
     rows = []
     for event in recurring_ical_events.of(calendar).at(day):
         start, end = event["DTSTART"].dt, event.get("DTEND")
-        title = str(event.get("SUMMARY", "Untitled")).strip()
-        place = str(event.get("LOCATION", "")).strip()
+        title = one_line(event.get("SUMMARY", "")) or "Untitled"
+        place = one_line(event.get("LOCATION", ""))
         suffix = f" ({place})" if place else ""
-        if isinstance(start, dt.datetime):
+        if isinstance(start, dt.datetime) and start.astimezone().date() < day:
+            rows.append(("", f"- Continues today: {title}{suffix}"))   # started on an earlier day: no start time today
+        elif isinstance(start, dt.datetime):
             start = start.astimezone()   # to this machine's time zone
             span = f"{start:%H:%M}"
             if end is not None and isinstance(end.dt, dt.datetime):
@@ -59,7 +72,7 @@ def main():
     ap.add_argument("--file")
     args = ap.parse_args()
     config = settings.load()
-    today = dt.date.today()
+    today = dayfile.today()
     data = open(args.file, "rb").read() if args.file else None
     if not data and not config.get("ical_url"):
         raise SystemExit("Set ical_url in config.json first.")

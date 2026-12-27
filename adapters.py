@@ -77,6 +77,10 @@ def _thread(conversation):
     branch). Walk up from the final message to the root to get the one thread
     that was actually kept, oldest message first."""
     mapping, node, thread = conversation.get("mapping") or {}, conversation.get("current_node"), []
+    if node not in mapping:   # no marker for the final message: take the last leaf instead
+        parents = {n.get("parent") for n in mapping.values()}
+        leaves = [k for k in mapping if k not in parents]
+        node = leaves[-1] if leaves else None
     while node and node in mapping:
         message = mapping[node].get("message")
         if message:
@@ -92,7 +96,12 @@ def chatgpt(path):
     path = pathlib.Path(path).expanduser()
     files = [path] if path.is_file() else sorted(path.rglob("conversations*.json"))
     for file in files:
-        for conversation in json.loads(file.read_text()):
+        data = json.loads(file.read_text())
+        if isinstance(data, dict):   # some exports wrap the list
+            data = data.get("conversations") or []
+        for conversation in data:
+            if not isinstance(conversation, dict):
+                continue
             sections, question, answer = [], "", []
             for message in _thread(conversation):
                 role, text = (message.get("author") or {}).get("role"), _message_text(message)
@@ -183,7 +192,7 @@ def files(folder, source="files", report=None):
             continue
         try:
             text = reader(path)
-        except Exception as e:
+        except Exception:
             report[f"failed {path.suffix.lower()}"] = report.get(f"failed {path.suffix.lower()}", 0) + 1
             continue
         if not text.strip():

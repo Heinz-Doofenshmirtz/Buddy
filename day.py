@@ -19,7 +19,17 @@ import re
 import record
 import settings
 
-DAYS = settings.load()["record"] / "days"
+CONFIG = settings.load()
+DAYS = CONFIG["record"] / "days"
+WRITER = "buddy (telegram)"   # where the buddy's entries are logged as coming from
+
+
+def today(now=None):
+    """The day it "is" for the day files. Until day_starts (04:00) it is still
+    yesterday, so a reply at ten past midnight lands on the day it is about."""
+    now = now or dt.datetime.now()
+    h, m = map(int, CONFIG["day_starts"].split(":"))
+    return (now - dt.timedelta(hours=h, minutes=m)).date()
 EMPTY = "- Nothing recorded."
 
 TEMPLATE = """# {weekday} {date}
@@ -75,11 +85,11 @@ def timed_items(path):
     items = []
     for line in (get_section(text, "Calendar") or "").splitlines():
         m = re.match(r"- (\d{1,2}):(\d{2})\S*\s+(.+)", line)
-        if m:
+        if m and valid_time(f"{m.group(1)}:{m.group(2)}"):
             items.append((dt.time(int(m.group(1)), int(m.group(2))), m.group(3).strip(), "event"))
     for line in open_todos(path):
         m = re.match(r"- \[ \] (\d{1,2}):(\d{2})\s+(.+)", line)
-        if m:
+        if m and valid_time(f"{m.group(1)}:{m.group(2)}"):   # a line like "25:99 ..." is just a to-do without a time
             label = re.sub(r"\s*\[S-[\d-]+\]\s*$", "", m.group(3)).strip()
             items.append((dt.time(int(m.group(1)), int(m.group(2))), label, "to-do"))
     return sorted(items)
@@ -89,10 +99,10 @@ def ensure(day):
     path = day_path(day)
     if path.exists():
         return path
-    DAYS.mkdir(exist_ok=True)
+    DAYS.mkdir(parents=True, exist_ok=True)
     prev = previous_day_file(day)
     # a file made ahead of its day starts empty; rollover() fills it when the day comes
-    carried = open_todos(prev) if prev and day <= dt.date.today() else []
+    carried = open_todos(prev) if prev and day <= today() else []
     path.write_text(TEMPLATE.format(
         weekday=f"{day:%A}",
         date=f"{day:%Y-%m-%d}",
@@ -119,12 +129,16 @@ def rollover(day):
 
 
 def parse_date(word):
-    today = dt.date.today()
     if word in (None, "", "today"):
-        return today
+        return today()
     if word == "tomorrow":
-        return today + dt.timedelta(days=1)
+        return today() + dt.timedelta(days=1)
     return dt.date.fromisoformat(word)
+
+
+def valid_time(text):
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", text or "")
+    return bool(m) and int(m.group(1)) < 24 and int(m.group(2)) < 60
 
 
 def clean(text):
@@ -137,7 +151,7 @@ def add_todo(text, day, time=None):
     path, entry = ensure(day), record.next_id()
     when = f"{time} " if time else ""
     add_line(path, "To-do", f"- [ ] {when}{clean(text)} [{entry}]")
-    record.log(entry, "said", f"days/{path.name}", f"To-do added: {when}{clean(text)}", "telegram")
+    record.log(entry, "said", f"days/{path.name}", f"To-do added: {when}{clean(text)}", WRITER)
     return f"added to {path.stem}: {when}{clean(text)}"
 
 
@@ -150,21 +164,21 @@ def mark_done(match, day):
     entry = record.next_id()
     path.write_text(path.read_text().replace(hits[0], hits[0].replace("- [ ]", "- [x]", 1), 1))
     label = re.sub(r"\s*\[S-[\d-]+\]\s*$", "", hits[0][6:])
-    record.log(entry, "said", f"days/{path.name}", f"To-do done: {label}", "telegram")
+    record.log(entry, "said", f"days/{path.name}", f"To-do done: {label}", WRITER)
     return f"ticked: {label}"
 
 
 def add_update(text, day):
     path, entry = ensure(day), record.next_id()
     add_line(path, "Running update", f"- {dt.datetime.now():%H:%M} {clean(text)} [{entry}]")
-    record.log(entry, "said", f"days/{path.name}", clean(text), "telegram")
+    record.log(entry, "said", f"days/{path.name}", clean(text), WRITER)
     return f"update added to {path.stem}"
 
 
 def add_reflection(text, day):
     path, entry = ensure(day), record.next_id()
     add_line(path, "Reflection", f"- {clean(text)} [{entry}]")
-    record.log(entry, "said", f"days/{path.name}", f"Reflection: {clean(text)}", "telegram")
+    record.log(entry, "said", f"days/{path.name}", f"Reflection: {clean(text)}", WRITER)
     return f"reflection saved to {path.stem}"
 
 
@@ -182,14 +196,14 @@ def main():
     args = ap.parse_args()
 
     if args.cmd is None:
-        path = ensure(dt.date.today())
+        path = ensure(today())
         print(path.read_text() if args.show else path)
         return
     day = parse_date(args.date)
     if args.cmd == "show":
         print(ensure(day).read_text())
     elif args.cmd == "add-todo":
-        if args.time and not re.fullmatch(r"\d{1,2}:\d{2}", args.time):
+        if args.time and not valid_time(args.time):
             ap.error("--time must be HH:MM")
         print(add_todo(args.text, day, args.time))
     elif args.cmd == "done":

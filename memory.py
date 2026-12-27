@@ -5,7 +5,7 @@
     python3 memory.py add chatgpt ~/Me/exports/chatgpt # a ChatGPT export
     python3 memory.py add files ~/Me/exports/google/Takeout/Drive --source google-drive
     python3 memory.py search "what is a good life" --source chatgpt -k 5
-    python3 memory.py search "forg3t offer" --since 2026-11-01
+    python3 memory.py search "internship offer" --since 2026-11-01
     python3 memory.py stats
 
 How it works:
@@ -27,7 +27,8 @@ The database:
 
 What is missing on purpose (next steps): vector search for matches by meaning
 instead of by exact word, then a reranker, then a test set to measure both.
-Chunk row numbers are stable, so an embeddings table can be added beside them.
+A chunk keeps its row number until its document changes, so an embeddings
+table can sit beside the chunks and be refreshed for changed documents only.
 """
 import argparse
 import hashlib
@@ -40,8 +41,8 @@ import textwrap
 import adapters
 import settings
 
-HERE = pathlib.Path(__file__).resolve().parent
-DB = pathlib.Path(os.environ.get("BUDDY_DB") or HERE / "state" / "memory.db")
+DB = pathlib.Path(os.environ.get("BUDDY_DB") or settings.state_dir() / "memory.db")
+MAX_K = 20               # most results one search may return
 MAX_CHARS = 900          # upper size of one chunk
 PER_DOCUMENT = 2         # at most this many chunks of one document in a result list
 
@@ -62,11 +63,8 @@ CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT);
 
 
 def connect():
-    DB.parent.mkdir(exist_ok=True)
+    DB.parent.mkdir(parents=True, exist_ok=True)
     db = sqlite3.connect(DB)
-    old = db.execute("SELECT sql FROM sqlite_master WHERE name = 'chunks'").fetchone()
-    if old and old[0].upper().startswith("CREATE VIRTUAL"):
-        db.execute("DROP TABLE chunks")   # the first version's single table; rebuilt below
     db.executescript(SCHEMA)
     return db
 
@@ -77,14 +75,15 @@ def split_long(body):
     """Cut a long section into pieces under MAX_CHARS, breaking between lines.
 
     A single line longer than MAX_CHARS (a transcript, a dense paragraph) is first
-    wrapped at word boundaries, so no chunk is ever much larger than the limit.
+    wrapped at word boundaries, and a "word" longer than the limit (minified data)
+    is cut mid-word, so no chunk is ever larger than the limit.
     """
     pieces, current = [], ""
     for line in body.splitlines():
         if len(line) > MAX_CHARS:
-            line = "\n".join(textwrap.wrap(line, MAX_CHARS, break_long_words=False))
+            line = "\n".join(textwrap.wrap(line, MAX_CHARS, break_long_words=True))
         for part in line.split("\n"):
-            if current and len(current) + len(part) > MAX_CHARS:
+            if current and len(current) + len(part) + 1 > MAX_CHARS:
                 pieces.append(current.strip())
                 current = ""
             current += part + "\n"
@@ -186,6 +185,7 @@ def search(query, k=5, since=None, source=None):
     fts = to_fts_query(query)
     if not fts:
         return []
+    k = max(1, min(k, MAX_K))
     sql = """SELECT d.source, d.title, d.location, c.heading, d.date, f.text, bm25(chunks_fts, 1.0, 2.0, 2.0) AS score, d.id
              FROM chunks_fts f JOIN chunks c ON c.id = f.rowid JOIN documents d ON d.id = c.doc_id
              WHERE chunks_fts MATCH ? AND d.date >= ? AND (? IS NULL OR d.source = ?)
@@ -199,6 +199,17 @@ def search(query, k=5, since=None, source=None):
         if len(results) == k:
             break
     return results
+
+
+def render(rows):
+    """Search results as text, for a person or for the model."""
+    if not rows:
+        return "no matches"
+    out = []
+    for source, title, location, heading, date, text, score in rows:
+        where = f"{location} § {heading}" if heading else location
+        out.append(f"### [{source}] {title} · {date or 'undated'} · score {-score:.2f}\n{where}\n{text}\n")
+    return "\n".join(out)
 
 
 def stats():
@@ -242,12 +253,7 @@ def main():
             print(f"{source:<14}{docs:>10}{chunks:>9}   {first} to {last}")
         print(f"database: {DB} ({DB.stat().st_size / 1e6:.1f} MB)")
     else:
-        rows = search(args.query, args.k, args.since, args.source)
-        if not rows:
-            print("no matches")
-        for source, title, location, heading, date, text, score in rows:
-            where = f"{location} § {heading}" if heading else location
-            print(f"### [{source}] {title} · {date or 'undated'} · score {-score:.2f}\n{where}\n{text}\n")
+        print(render(search(args.query, args.k, args.since, args.source)))
 
 
 if __name__ == "__main__":

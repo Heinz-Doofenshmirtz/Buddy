@@ -17,8 +17,16 @@ DEFAULTS = {
     "headsup_minutes": 30,      # how long before a timed event or to-do it gives a heads-up
     "quiet_hours": ["22:30", "07:00"],   # no heads-ups between these times
     "max_calls_per_day": 40,    # cap on model calls, so a loop cannot run up a bill
+    "day_starts": "04:00",      # before this time it still counts as the previous day (late nights)
     "model": None,              # model alias for the claude CLI; None uses its default
 }
+
+
+def state_dir():
+    """Where the index, logs and bookkeeping live. BUDDY_STATE moves it, for trying things on a copy."""
+    path = pathlib.Path(os.environ.get("BUDDY_STATE") or HERE / "state").expanduser()
+    path.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def load():

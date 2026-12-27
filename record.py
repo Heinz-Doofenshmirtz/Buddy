@@ -10,8 +10,7 @@ import re
 
 import settings
 
-HERE = pathlib.Path(__file__).resolve().parent
-SESSIONS = HERE / "state" / "sessions.json"   # one session ID per day of buddy writes
+SESSIONS = settings.state_dir() / "sessions.json"   # one session ID per day of buddy writes
 
 
 def _log_path():
@@ -31,7 +30,6 @@ def next_id(now=None):
             now += dt.timedelta(minutes=1)
             session = f"S-{now:%Y%m%d-%H%M}"
         sessions = {day: session}
-        SESSIONS.parent.mkdir(exist_ok=True)
         SESSIONS.write_text(json.dumps(sessions))
     used = [int(n) for n in re.findall(re.escape(session) + r"-(\d+)", log)]
     return f"{session}-{max(used, default=0) + 1:02d}"
