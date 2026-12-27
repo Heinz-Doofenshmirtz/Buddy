@@ -102,6 +102,8 @@ def handle(text, config):
     for url in urls:
         try:
             import ingest
+            if ingest.kind_of(url) in ("instagram", "youtube"):
+                telegram.typing(config)   # a video without captions has to be listened to, which takes a while
             note = ingest.save(url)
             say(f"Saved: {note['title'][:120]} ({note['type']}, {note['chars']:,} characters).", config, now, kind="receipt")
         except Exception as e:

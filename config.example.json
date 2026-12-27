@@ -14,5 +14,8 @@
   ],
   "max_calls_per_day": 40,
   "model": "sonnet",
-  "imessage_handle": null
+  "imessage_handle": null,
+  "day_starts": "04:00",
+  "whisper_model": "small",
+  "cookies_from_browser": null
 }

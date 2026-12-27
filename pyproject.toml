@@ -10,4 +10,6 @@ dependencies = [
     "trafilatura",
     "youtube-transcript-api>=1.0",
     "pypdf",
+    "yt-dlp>=2026.10.21",
+    "faster-whisper>=1.2.1",
 ]
