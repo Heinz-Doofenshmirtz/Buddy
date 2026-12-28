@@ -19,8 +19,10 @@ import re
 import time
 import traceback
 
+import approvals
 import buddy
 import codemode
+import orchestrator
 import day as dayfile
 import improve
 import settings
@@ -173,11 +175,53 @@ def show_new_drafts(config, now):
         log("showing drafts failed", repr(e))
 
 
+AGENT_COMMAND = re.compile(r"/(agents|proposals|show|approve|reject|task|stop)\b\s*(.*)", re.S)
+
+
+def agent_command(text, config, now):
+    """Commands about the working agents. Handled here in code: a model never approves anything.
+    Returns the answer, or None if the text is not one of these commands."""
+    found = AGENT_COMMAND.fullmatch(text.strip())
+    if not found:
+        return None
+    word, rest = found.group(1), found.group(2).strip()
+    if word == "agents":
+        return orchestrator.status_text(config, now)
+    if word == "proposals":
+        return approvals.listing()
+    if word in ("show", "approve", "reject"):
+        number, _, why = rest.partition(" ")
+        if not number.isdigit():
+            return f"Which one? /{word} 3, for example. /proposals lists what is waiting."
+        if word == "show":
+            return approvals.show(int(number))
+        answer = approvals.decide(int(number), word == "approve", why, now)
+        if word == "reject" and answer.startswith("Rejected"):
+            entry = next((e for e in approvals.decided() if e["n"] == int(number)), None)
+            if entry and orchestrator.learn_rejection(entry, why, now):
+                answer += f" {entry['agent']} will be told why on its next task."
+        return answer
+    if word == "stop":
+        return orchestrator.stop(rest) if rest in orchestrator.agents() else f"Stop which agent? {', '.join(orchestrator.agents())}."
+    agent, _, task = rest.partition(" ")
+    kind, _, after = task.partition(":")
+    kind, task = (kind.strip(), after.strip()) if agent in orchestrator.agents() and kind.strip() in orchestrator.spec(agent)["kinds"] else (None, task)
+    queued, why = orchestrator.add_task(agent, task, kind, by="me", now=now)
+    if not queued:
+        return f"Not queued: {why}. Use /task <agent> <what to do>."
+    return f"Queued for {agent} as task {queued['id']} ({queued['kind']})." + ("" if config.get("agents_enabled") else " Agents are off, so it will wait.")
+
+
 def handle(text, config):
     now = dt.datetime.now()
     if codemode.command(text):   # a full session on this computer; nothing below (links, the buddy's model) sees it
         log("code:", codemode.command(text)[0])
         telegram.send(codemode.handle(text, config, lambda message: telegram.send(message, config), now), config)
+        return
+    answer = agent_command(text, config, now)
+    if answer is not None:
+        log("agents:", text.split()[0])
+        telegram.send(answer, config)
         return
     talk = load(TALK, None)
     if talk and talk.get("asked"):
@@ -186,7 +230,7 @@ def handle(text, config):
         TALK.unlink(missing_ok=True)   # they moved on without rating: this message starts a new conversation
         talk = None
     if text.strip() == "/lessons":
-        telegram.send(improve.show(), config)
+        telegram.send(improve.show() + "\n\nAgents\n" + orchestrator.lessons_text(), config)
         return
     mail = re.fullmatch(r"/(drafts|send|discard)(?:\s+(\d+))?", text.strip())
     if mail:   # mail leaves only here: a command I typed, handled without the model
@@ -299,7 +343,8 @@ def tick(config, now=None):
     evening = at(midnight, config["evening_time"])
     if evening <= now < evening + LATE_WINDOW and due(f"evening:{today}"):
         dayfile.ensure(date + dt.timedelta(days=1))   # tomorrow's file, ready for the to-dos about to be given
-        say("Ready to wrap up the day? Tell me what you need to do tomorrow and how today went.", config, now, kind="receipt")
+        report = ("\n\nYour agents today:\n" + orchestrator.status_text(config, now)) if config.get("agents_enabled") else ""
+        say("Ready to wrap up the day? Tell me what you need to do tomorrow and how today went." + report, config, now, kind="receipt")
         mark(f"evening:{today}")
 
 
@@ -315,6 +360,13 @@ def main():
         return
 
     log("buddy daemon started")
+    orchestrator.recover()   # a task that was running when the daemon last stopped goes back in the queue
+    if config.get("dashboard_port"):
+        try:
+            import dashboard
+            dashboard.start_in_background(config["dashboard_port"])
+        except OSError as e:
+            log("dashboard not started:", repr(e))
     offset = load(OFFSET, None)
     while True:
         try:
@@ -336,6 +388,7 @@ def main():
                         pass
             config = settings.load()   # re-read each pass, so config edits apply without a restart
             tick(config)
+            orchestrator.pump(config, lambda message: say(message, config, dt.datetime.now(), kind="receipt"))
         except Exception:
             log("error\n" + traceback.format_exc())
             time.sleep(15)   # network down or Telegram unreachable: wait and try again

@@ -17,3 +17,6 @@ dependencies = [
     "tokenizers",
     "huggingface-hub",
 ]
+
+[dependency-groups]
+eval = ["inspect-ai"]   # only for evals/agents_eval.py

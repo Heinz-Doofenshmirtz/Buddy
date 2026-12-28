@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""Tools: the eight things the buddy's model can do, and nothing else.
+"""Tools: the ten things the buddy's model can do, and nothing else.
 
 This is a small MCP server (JSON-RPC over stdin/stdout, standard library only).
 buddy.py starts the model with every built-in tool switched off and this server
 as its only source of tools. So the model has no shell and no file access: it
 can call `search`, make the four day-file writes, and use three mail tools:
 search mail, read a conversation, and draft a reply. There is no tool that
-sends mail; see gmail.py for why. Arguments arrive as JSON and go straight to
+sends mail; see gmail.py for why. Two more tools make it a manager: it can
+queue a task for one of its working agents and see how they are doing. It
+cannot approve what an agent proposes; only a command you type does that.
+Arguments arrive as JSON and go straight to
 Python functions, so there is no command line for anything to be injected into.
 """
 import json
@@ -15,6 +18,7 @@ import sys
 import day as dayfile
 import gmail
 import memory
+import orchestrator
 
 DATE = {"type": "string", "description": "today, tomorrow or YYYY-MM-DD. Default: today."}
 
@@ -79,6 +83,24 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {"thread": {"type": "string"}}, "required": ["thread"]},
     },
     {
+        "name": "assign_task",
+        "description": "Give one of their working agents a task. It is queued and done in the background; they are texted the result. Use it when they ask for work an agent does (finding or preparing job applications, for example), not for questions you can answer yourself.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agent": {"type": "string", "description": "Which agent. agent_status lists them and what each does."},
+                "task": {"type": "string", "description": "What to do, complete enough to act on without this conversation: names, links, limits."},
+                "kind": {"type": "string", "description": "The kind of task, from agent_status. Leave out for the agent's usual kind."},
+            },
+            "required": ["agent", "task"],
+        },
+    },
+    {
+        "name": "agent_status",
+        "description": "What each working agent does, what it is working on, what is queued, and which proposals are waiting for their approval.",
+        "inputSchema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "draft_reply",
         "description": "Save a reply to a mail conversation as a draft. It is NOT sent: they are shown the draft and send it themselves. The recipients are set for you from the conversation.",
         "inputSchema": {
@@ -107,6 +129,14 @@ def call(name, args):
             return gmail.render_thread(*gmail.read(str(args["thread"])))
         entry = gmail.draft_reply(str(args["thread"]), str(args["body"]))
         return f"Draft {entry['n']} saved, to {entry['to']}. Not sent. They will be shown it and can send it with /send {entry['n']}."
+    if name == "assign_task":
+        task, why = orchestrator.add_task(str(args.get("agent", "")), str(args.get("task", "")), args.get("kind") or None, by="buddy")
+        return f"Queued as task {task['id']} for {task['agent']} ({task['kind']}). They will be texted when it is done." if task else f"Not queued: {why}"
+    if name == "agent_status":
+        import settings
+        about = "\n".join(f"- {a}: {orchestrator.spec(a).get('about', '')} Kinds: " + ", ".join(
+            f"{k} ({v.get('about', '')})" for k, v in orchestrator.spec(a)["kinds"].items()) for a in orchestrator.agents())
+        return (about or "There are no agents.") + "\n\nNow:\n" + orchestrator.status_text(settings.load())
     day = dayfile.parse_date(args.get("date") or "today")
     if name == "add_todo":
         time = args.get("time") or None

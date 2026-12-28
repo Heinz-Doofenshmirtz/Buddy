@@ -24,5 +24,13 @@
   "code_permission_mode": "auto",
   "code_model": null,
   "code_timeout_minutes": 30,
-  "code_max_per_day": 20
+  "code_max_per_day": 20,
+  "agents_enabled": false,
+  "agents_daily_cap_usd": 2.5,
+  "agent_caps": {},
+  "grader_model": "haiku",
+  "dashboard_port": 8377,
+  "agents_routines": true,
+  "agent_heartbeat_hours": {},
+  "career_ops_dir": null
 }

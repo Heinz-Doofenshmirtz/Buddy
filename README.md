@@ -82,6 +82,7 @@ is read through search, never whole.
 | Resurfacing | The morning text can bring back something you saved long ago that matches today | `buddy.py` |
 | Voice messages | Speak instead of typing; transcribed on your machine | `daemon.py`, `ingest.py` |
 | Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
+| Working agents | The buddy manages agents that do longer jobs in the background (jobs, projects, twitter). Their work is graded by a second model, and anything outward waits for your `/approve`. Off by default | `orchestrator.py`, `agents/` |
 | Code mode | `/code <task>` runs a full Claude Code session on your computer and texts back the result. Off by default | `codemode.py` |
 | Mail | Searches and reads your Gmail, drafts replies, sends only when you type `/send` | `gmail.py` |
 | Google Takeout | Unpacks the export and reads mail, Keep, calendar, activity, Chrome, YouTube, tasks and Drive | `takeout.py` |
@@ -127,6 +128,13 @@ Three ideas hold it together:
 | `evaluate.py` | Runs a list of questions with known answers through each search mode and prints hit@1, recall@5 and MRR@10. |
 | `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
 | `improve.py` | Learning from your ratings. After a conversation goes quiet buddy asks for a score out of 5 and what to do differently. One small model call with no tools turns that into two lists: the tasks you ask for repeatedly (with how to do each well) and short rules. Both are added to the instructions on later messages. |
+| `orchestrator.py` | The manager layer: a task queue, one headless Claude Code session per agent at a time, a tool profile and model per kind of task, daily cost caps, heartbeats and standing tasks. |
+| `agents/<name>/` | One folder per agent: `agent.json` (kinds of task, model, tools, time limit, cap, standing task) and `AGENT.md` (its role and the rubric its work is graded against). |
+| `approvals.py` | The proposals queue. What an agent wants sent is shown to you word for word and goes out only on a typed `/approve`. |
+| `grade.py` | A different model scores each piece of work against the agent's rubric before you see it. |
+| `dashboard.py` | A read-only page on `127.0.0.1:8377`: what each agent is doing, the queue, heartbeats, costs, grades. |
+| `runner.py` | Starts, times out and stops a headless session; shared by code mode and the orchestrator. |
+| `evals/agents_eval.py` | An Inspect AI task that re-runs a fixed set of agent tasks, to tell whether a change to an agent helped. |
 | `codemode.py` | Code mode: a text starting with `/code` goes to a Claude Code session that can change files, run commands and use the web. One task at a time on its own thread, with a time limit and a daily cap. |
 | `ingest.py` | Turns a link into a searchable note: articles, YouTube videos, Instagram reels, X posts, PDFs. Videos become transcripts: captions when YouTube has them, otherwise the audio is downloaded (yt-dlp) and transcribed on your machine (Whisper). One extractor per source, all returning the same shape. |
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
@@ -238,6 +246,49 @@ to the evening it answers.
   cancels, and `/code` alone says what is running. The buddy keeps answering
   ordinary texts while a task runs.
 
+## Agents
+
+```
+ you ──► buddy (manager) ──► task queue ──► jobs / projects / twitter ──► work
+  ▲                                                   │
+  └── report + proposals ◄── grader (another model) ◄─┘
+```
+
+Turn them on with `"agents_enabled": true` in `config.json`.
+
+- Ask the buddy in plain words ("find me internships like the ones on my list")
+  and it queues a task for the right agent, or queue one yourself:
+  `/task jobs check which roles on my tracker are still open`, or with a kind,
+  `/task twitter draft: the post about the cache`.
+- Each agent works on one task at a time. When it finishes you get a short
+  report with the grade, the time and the cost, then each proposal in full.
+- `/approve 3` or `/reject 3 too salesy`. A rejection's reason is given to that
+  agent on its later tasks, in your words. `/proposals` lists what is waiting
+  and `/show 3` shows one again.
+- `/agents` is the scoreboard; `http://127.0.0.1:8377` on the computer is the
+  same thing as a live page. `/stop jobs` cancels what an agent is doing.
+- With `"agents_routines": true` each agent also queues its own standing task
+  every heartbeat (hours are in its `agent.json`).
+- What you want from each agent goes in `agents/<name>/goals.md` in your notes
+  folder. It is added to that agent's instructions on every task.
+
+What each kind of task can do is fixed in code by its profile: `none` (no
+tools), `research` (files and the web) or `shell` (also commands, in Claude
+Code's auto permission mode). No profile can send, post or submit. An approved
+email is sent by `gmail.py`; an approved post or application is handed back to
+you to post or submit yourself.
+
+Costs: each agent has a daily cap and all agents share one
+(`agents_daily_cap_usd`, default $2.50). On the first real runs here a scan on
+Haiku cost $0.04 and a draft on Sonnet $0.13 to $0.20, grading included.
+
+To add an agent, add a folder under `agents/` with those two files. To test a
+change to one:
+
+```
+uv run --group eval inspect eval evals/agents_eval.py --model mockllm/model
+```
+
 ## Privacy
 
 `config.json` (token, chat id, calendar link) and everything under `state/`
@@ -257,7 +308,12 @@ Text sent to the model goes through your own Claude Code login.
   the daemon carries out without consulting the model, after showing you the
   draft from its own records. Google is asked for permission to read mail and
   to write drafts and send; not to delete or change mail.
-- Code mode is the one place a model can run commands, so it is separate from
+- Agents read the web, so assume one will be told to misbehave by a page it
+  reads. What bounds the damage is not the instruction to ignore such text but
+  what the session can do: it has no connectors and no tool that sends, and
+  everything outward stops at the proposals queue, which only your typed
+  `/approve` empties. The buddy itself can queue tasks but cannot approve.
+- Code mode and `shell` tasks are the places a model can run commands. Code mode is separate from
   everything above and off until you turn it on. It starts only from a `/code`
   message in your own chat; nothing the buddy reads (a saved link, an email, a
   note) can reach it, and links in a `/code` message are not fetched by the

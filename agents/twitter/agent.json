@@ -1,0 +1,37 @@
+{
+  "about": "Works on the user's presence on X: finds what they have worth saying in their own notes, and drafts posts for them to approve and post.",
+  "default_kind": "ideas",
+  "daily_cap_usd": 0.4,
+  "heartbeat_hours": 24,
+  "kinds": {
+    "ideas": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Find post ideas in the user's own notes and recent work; write them up, none drafted."
+    },
+    "draft": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Draft one post from a chosen idea, as a post proposal."
+    },
+    "trends": {
+      "model": "haiku",
+      "profile": "research",
+      "minutes": 10,
+      "about": "What people in the user's field are discussing this week, with links."
+    },
+    "plan": {
+      "model": "sonnet",
+      "profile": "none",
+      "minutes": 5,
+      "grade": false,
+      "about": "Think about what to do next; no tools."
+    }
+  },
+  "routine": {
+    "kind": "ideas",
+    "task": "Routine check: read what I wrote, built and saved in the last three days (LOG.md, the day files, projects notes) and find up to three things worth a post that are not already in my Twitter notes. For each give the claim in one sentence, the specific detail that makes it mine, and which format and hook from my playbook fit it. Add them to my Twitter notes. Do not draft."
+  }
+}

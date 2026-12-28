@@ -1,0 +1,44 @@
+{
+  "about": "Finds internships and jobs worth applying to, and prepares each application for the user to review and submit.",
+  "default_kind": "scan",
+  "daily_cap_usd": 0.8,
+  "heartbeat_hours": 24,
+  "kinds": {
+    "scan": {
+      "model": "haiku",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Check the tracker and the sources for new or closed postings; update the tracker."
+    },
+    "evaluate": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Read one posting closely and say how well it fits, with reasons from the user's notes."
+    },
+    "prepare": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 20,
+      "about": "Prepare one application: tailored resume text and answers to the form's questions, as a proposal."
+    },
+    "plan": {
+      "model": "sonnet",
+      "profile": "none",
+      "minutes": 5,
+      "grade": false,
+      "about": "Think about what to do next; no tools."
+    },
+    "careerops": {
+      "model": "sonnet",
+      "profile": "shell",
+      "minutes": 25,
+      "dir": "career_ops_dir",
+      "about": "Run a career-ops mode (scan, evaluate a posting, tailor the resume, prepare an application) in the career-ops checkout. Needs career_ops_dir in config.json."
+    }
+  },
+  "routine": {
+    "kind": "scan",
+    "task": "Routine check: for every role in the tracker not checked in the last three days, open the posting and record whether it is still open. Then look for new roles that fit my goals in the sources my notes name, and add at most five. Report counts and the nearest deadlines."
+  }
+}

@@ -28,7 +28,8 @@ STATE = settings.state_dir()
 SENT = STATE / "sent.jsonl"      # messages delivered, with feedback
 RUNS = STATE / "runs.jsonl"      # every run, including dry runs
 TOOLS = ["search", "add_todo", "done", "update", "reflect",   # everything the model can do
-         "search_mail", "read_mail", "draft_reply"]            # mail: read and draft; sending is the daemon's /send
+         "search_mail", "read_mail", "draft_reply",            # mail: read and draft; sending is the daemon's /send
+         "assign_task", "agent_status"]                        # its working agents: hand out work, see how it is going
 
 SCHEMA = {
     "type": "object",
@@ -88,6 +89,10 @@ def build_trigger(mode, text, now, chat=()):
         old = resurface(today.read_text(), date)
         if old:
             lines += ["", "<resurfaced>", old, "</resurfaced>"]
+        config = settings.load()
+        if config.get("agents_enabled"):
+            import orchestrator
+            lines += ["", "<agents>", orchestrator.status_text(config, now), "</agents>"]
     elif mode == "headsup":
         lines.append(f"Trigger: a heads-up. This is about to start: {json.dumps(text)}. Write it.")
     else:

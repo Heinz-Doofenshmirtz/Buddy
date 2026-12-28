@@ -337,5 +337,166 @@ class CodeMode(BuddyCase):
         self.assertIn("limit", codemode.handle("/code a third", config, send, popen=popen))   # the daily cap
 
 
+class Agents(BuddyCase):
+    """The orchestrator, approvals and grading, with a made-up agent and no model."""
+
+    def setUp(self):
+        super().setUp()
+        import settings, runner, approvals, grade, orchestrator
+        importlib.reload(settings)
+        self.approvals, self.grade, self.orch = (importlib.reload(m) for m in (approvals, grade, orchestrator))
+        self.agents_dir = pathlib.Path(self.tmp.name) / "agents"
+        (self.agents_dir / "scout").mkdir(parents=True)
+        (self.agents_dir / "scout" / "agent.json").write_text(json.dumps({"default_kind": "look", "daily_cap_usd": 1.0, "kinds": {
+            "look": {"model": "haiku", "profile": "research", "minutes": 1},
+            "run": {"model": "sonnet", "profile": "shell", "minutes": 1, "grade": False}}}))
+        (self.agents_dir / "scout" / "AGENT.md").write_text("# Scout\nLook things up.\n\n## Rubric\n1. It is true.\n")
+        self.orch.AGENTS = self.agents_dir
+        self.grade.HERE = pathlib.Path(self.tmp.name)
+        self.config = {"record": self.record, "agents_enabled": True, "agents_daily_cap_usd": 5.0, "agent_caps": {}, "grader_model": "haiku"}
+        self.sent, self.calls = [], []
+
+    def fake(self, outputs):
+        """A launcher that hands back the next canned session result."""
+        outputs = iter(outputs)
+
+        class Fake:
+            pid = 0
+            def __init__(self, out): self.out = out
+            def communicate(self, timeout=None): return json.dumps(self.out), ""
+
+        def popen(cmd, **kwargs):
+            self.calls.append(cmd)
+            return Fake(next(outputs))
+        return popen
+
+    def settle(self):
+        import time
+        for _ in range(200):
+            if not self.orch.busy():
+                return
+            time.sleep(0.01)
+        self.fail("the worker did not finish")
+
+    def result(self, summary="Found two.", proposals=(), cost=0.2):
+        return {"structured_output": {"summary": summary, "files": [], "proposals": list(proposals)}, "total_cost_usd": cost, "num_turns": 3}
+
+    def test_queue_refuses_what_it_should(self):
+        self.assertIn("no agent", self.orch.add_task("nobody", "x")[1])
+        self.assertIn("does not do", self.orch.add_task("scout", "x", "fly")[1])
+        self.assertIn("empty", self.orch.add_task("scout", "  ")[1])
+        task, _ = self.orch.add_task("scout", "find the thing")
+        self.assertEqual((task["id"], task["kind"], task["status"]), (1, "look", "queued"))
+        self.assertIn("already waiting", self.orch.add_task("scout", "find  the thing")[1])
+
+    def test_tools_come_from_the_profile_and_never_include_sending(self):
+        look, _ = self.orch.add_task("scout", "a")
+        run, _ = self.orch.add_task("scout", "b", "run")
+        research, shell = self.orch.build(look, self.config), self.orch.build(run, self.config)
+        self.assertEqual(research[research.index("--tools") + 1], "Read,Write,Edit,Glob,Grep,WebSearch,WebFetch")
+        self.assertEqual(research[research.index("--permission-mode") + 1], "dontAsk")
+        self.assertIn("Bash", shell[shell.index("--tools") + 1])
+        self.assertEqual(shell[shell.index("--permission-mode") + 1], "auto")
+        self.assertIn("--strict-mcp-config", research)          # no connectors, so no mail or calendar account
+        self.assertEqual(research[research.index("--model") + 1], "haiku")
+
+    def test_a_task_runs_is_graded_and_its_proposal_waits_for_approval(self):
+        self.orch.add_task("scout", "find the thing")
+        proposal = {"type": "email", "target": "dana@example.com", "title": "Hello", "body": "Exact words."}
+        popen = self.fake([self.result(proposals=[proposal])])
+        grader = lambda agent, task, result, config: ({"score": 5, "passed": True, "problems": []}, 0.01)
+        started = self.orch.pump(self.config, self.sent.append, popen=popen, grader=grader)
+        self.assertEqual(len(started), 1)
+        self.settle()
+        task = self.orch.tasks()["tasks"][0]
+        self.assertEqual((task["status"], task["grade"], task["proposals"]), ("done", 5, [1]))
+        self.assertAlmostEqual(self.orch.spent(task["started"][:10], "scout"), 0.21)
+        self.assertIn("[scout] Found two.", self.sent[0])
+        self.assertIn("Exact words.", self.sent[1])              # shown word for word
+        self.assertIn("/approve 1", self.sent[1])
+        mailed = []
+        reply = self.approvals.decide(1, True, send_email=lambda entry: mailed.append(entry["target"]) or "Sent.")
+        self.assertEqual((reply, mailed), ("Sent.", ["dana@example.com"]))
+        self.assertIn("already approved", self.approvals.decide(1, True, send_email=lambda entry: mailed.append("again")))
+        self.assertEqual(len(mailed), 1)                          # never twice
+
+    def test_work_below_the_bar_goes_back_once(self):
+        self.orch.add_task("scout", "find the thing")
+        popen = self.fake([self.result("First try."), self.result("Second try.")])
+        verdicts = iter([({"score": 2, "passed": False, "problems": ["No source named."]}, 0.01),
+                         ({"score": 4, "passed": True, "problems": []}, 0.01)])
+        self.orch.pump(self.config, self.sent.append, popen=popen, grader=lambda *a: next(verdicts))
+        self.settle()
+        self.assertEqual(len(self.calls), 2)
+        self.assertIn("No source named.", self.calls[1][2])       # the problems are in the second prompt
+        self.assertIn("Second try.", self.sent[0])
+        self.assertEqual(len(self.sent), 1)                        # the first try was never sent
+
+    def test_middling_work_is_not_redone_but_is_reported_with_its_problems(self):
+        self.orch.add_task("scout", "find the thing")
+        popen = self.fake([self.result("Only try.")])
+        self.orch.pump(self.config, self.sent.append, popen=popen,
+                       grader=lambda *a: ({"score": 3, "passed": False, "problems": ["One claim has no source."]}, 0.01))
+        self.settle()
+        self.assertEqual(len(self.calls), 1)
+        self.assertIn("graded 3/5, below the bar: One claim has no source.", self.sent[0])
+
+    def test_caps_stop_an_agent_and_say_so_once(self):
+        self.config["agent_caps"] = {"scout": 0.1}
+        self.orch.add_task("scout", "one")
+        self.orch.add_task("scout", "two")
+        grader = lambda *a: ({"score": 5, "passed": True, "problems": []}, 0.0)
+        self.orch.pump(self.config, self.sent.append, popen=self.fake([self.result(cost=0.3)]), grader=grader)
+        self.settle()
+        self.assertEqual(self.orch.pump(self.config, self.sent.append, popen=self.fake([]), grader=grader), [])
+        self.orch.pump(self.config, self.sent.append, popen=self.fake([]), grader=grader)
+        self.assertEqual(sum("Paused" in m for m in self.sent), 1)
+        self.assertEqual(self.orch.tasks()["tasks"][1]["status"], "queued")
+
+    def test_off_means_nothing_starts_and_a_rejection_keeps_its_reason(self):
+        self.config["agents_enabled"] = False
+        self.orch.add_task("scout", "one")
+        self.assertEqual(self.orch.pump(self.config, self.sent.append, popen=self.fake([])), [])
+        entry = self.approvals.add("scout", 1, {"type": "post", "target": "X", "title": "t", "body": "b"})
+        self.assertIn("Rejected", self.approvals.decide(entry["n"], False, "too long"))
+        self.assertEqual(self.approvals.decided("scout")[0]["reason"], "too long")
+        self.assertIn("no proposal", self.approvals.decide(99, True))
+        self.assertIn("agents_enabled", self.orch.status_text(self.config))
+
+    def test_a_post_is_handed_back_not_sent_and_an_email_needs_one_address(self):
+        post = self.approvals.add("scout", 1, {"type": "post", "target": "X", "title": "t", "body": "The post."})
+        self.assertIn("The post.", self.approvals.decide(post["n"], True))
+        bad = self.approvals.add("scout", 1, {"type": "email", "target": "a@example.com, b@example.com", "title": "t", "body": "b"})
+        self.assertIn("could not be sent", self.approvals.decide(bad["n"], True))
+        self.assertEqual(self.approvals.waiting(), [])
+
+    def test_a_crashed_run_goes_back_in_the_queue_and_the_dashboard_escapes_text(self):
+        import dashboard
+        importlib.reload(dashboard)
+        task, _ = self.orch.add_task("scout", "<script>alert(1)</script>")
+        self.orch._update(task["id"], status="running")
+        self.orch.recover()
+        self.assertEqual(self.orch.tasks()["tasks"][0]["status"], "queued")
+        page = dashboard.page(self.orch.snapshot(self.config))
+        self.assertNotIn("<script>alert", page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_a_routine_is_queued_once_per_heartbeat_and_a_rejection_becomes_a_lesson(self):
+        spec = json.loads((self.agents_dir / "scout" / "agent.json").read_text())
+        spec.update(heartbeat_hours=24, routine={"kind": "look", "task": "the standing check"})
+        (self.agents_dir / "scout" / "agent.json").write_text(json.dumps(spec))
+        now = dt.datetime(2026, 12, 28, 9, 0)
+        self.assertEqual(self.orch.routine_due("scout", self.config, now)["by"], "heartbeat")
+        self.assertIsNone(self.orch.routine_due("scout", self.config, now + dt.timedelta(hours=5)))
+        self.orch._update(1, status="done")
+        self.assertIsNotNone(self.orch.routine_due("scout", self.config, now + dt.timedelta(hours=25)))
+        entry = self.approvals.add("scout", 1, {"type": "post", "target": "X", "title": "A post", "body": "b"})
+        self.approvals.decide(entry["n"], False, "sounds like an ad")
+        self.assertFalse(self.orch.learn_rejection(entry, "  "))
+        self.assertTrue(self.orch.learn_rejection(entry, "sounds like an ad"))
+        self.assertIn("sounds like an ad", self.orch.instructions("scout", self.config))
+        self.assertIn("sounds like an ad", self.orch.lessons_text())
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,37 @@
+{
+  "about": "Field research for the user's projects: finds businesses to talk to, finds out what problems they have, and drafts outreach for the user to approve.",
+  "default_kind": "find",
+  "daily_cap_usd": 0.5,
+  "heartbeat_hours": 48,
+  "kinds": {
+    "find": {
+      "model": "haiku",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Find businesses that match given criteria and record them with a source for every fact."
+    },
+    "issues": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 20,
+      "about": "Research what problems a kind of business actually has, from public sources, with quotes and links."
+    },
+    "outreach": {
+      "model": "sonnet",
+      "profile": "research",
+      "minutes": 15,
+      "about": "Draft outreach to named businesses, one email proposal each."
+    },
+    "plan": {
+      "model": "sonnet",
+      "profile": "none",
+      "minutes": 5,
+      "grade": false,
+      "about": "Think about what to do next; no tools."
+    }
+  },
+  "routine": {
+    "kind": "find",
+    "task": "Routine check: read my project notes for the outreach in progress. Find up to five more businesses that fit the criteria written there and are not already listed, and add them to the list with a source for each fact. Report how many were added and which looks most promising and why."
+  }
+}

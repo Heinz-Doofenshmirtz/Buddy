@@ -25,14 +25,13 @@ The task runs on its own thread, so the buddy keeps answering while it works.
 """
 import datetime as dt
 import json
-import os
 import pathlib
-import signal
 import subprocess
 import threading
 import time
 import uuid
 
+import runner
 import settings
 
 STATE = settings.state_dir()
@@ -110,14 +109,7 @@ def _finish(job, config, send):
     """Wait for the task, then text the result. Runs on the task's own thread."""
     global _job
     process, started = job["process"], job["started"]
-    limit = config["code_timeout_minutes"] * 60
-    try:
-        out, err = process.communicate(timeout=limit)
-        timed_out = False
-    except subprocess.TimeoutExpired:
-        _kill(process)
-        out, err = process.communicate()
-        timed_out = True
+    out, err, timed_out = runner.wait(process, config["code_timeout_minutes"] * 60)
     minutes = (time.time() - started) / 60
     with _lock:
         _job = None
@@ -144,13 +136,6 @@ def _finish(job, config, send):
         pass   # the result is in code_runs.jsonl and the session can be asked again
 
 
-def _kill(process):
-    try:
-        os.killpg(process.pid, signal.SIGTERM)   # the session and anything it started
-    except (ProcessLookupError, PermissionError):
-        pass
-
-
 def handle(text, config, send, now=None, popen=subprocess.Popen):
     """Act on a /code message. Returns the text to answer with straight away."""
     global _job
@@ -168,7 +153,7 @@ def handle(text, config, send, now=None, popen=subprocess.Popen):
             if not running:
                 return "Nothing is running."
             running["stopped"] = True
-            _kill(running["process"])
+            runner.kill(running["process"])   # the session and anything it started
             return "Stopped. /code carries on from where it got to."
         if running:
             return "Still working on the last task. /code stop cancels it."
@@ -182,8 +167,7 @@ def handle(text, config, send, now=None, popen=subprocess.Popen):
         session_id = saved.get("session_id") if saved.get("dir") == str(launch) else None
         new_id = None if session_id else str(uuid.uuid4())
         SESSION.write_text(json.dumps({"session_id": session_id or new_id, "dir": str(launch), "at": f"{now:%Y-%m-%d %H:%M}"}))
-        process = popen(build(task, config, session_id, new_id), cwd=launch, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                        stdin=subprocess.DEVNULL, text=True, start_new_session=True)
+        process = runner.start(build(task, config, session_id, new_id), launch, popen)
         _job = {"process": process, "started": time.time(), "task": task, "stopped": False}
         threading.Thread(target=_finish, args=(_job, config, send), daemon=True).start()
     return "On it." if session_id else "On it, in a new session."

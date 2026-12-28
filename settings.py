@@ -22,6 +22,14 @@ DEFAULTS = {
     "whisper_model": "small",   # speech-to-text model for videos: tiny, base, small, medium (bigger = slower, better)
     "cookies_from_browser": None,   # e.g. "chrome" or "safari": lets video downloads use your logged-in session
     "model": None,              # model alias for the claude CLI; None uses its default
+    "agents_enabled": False,    # the buddy's working agents (see orchestrator.py); off until you turn them on
+    "agents_daily_cap_usd": 2.5,    # all agents together stop for the day past this
+    "agent_caps": {},           # per-agent daily caps in dollars, e.g. {"jobs": 0.8}; default is in each agent.json
+    "agents_routines": True,    # each agent queues its own standing task every heartbeat (hours are in its agent.json)
+    "agent_heartbeat_hours": {},    # per-agent override of how often that is, e.g. {"jobs": 12}
+    "career_ops_dir": None,     # a career-ops checkout, for the jobs agent's careerops tasks
+    "grader_model": "haiku",    # checks agents' work; a different model is used when the agent itself ran on this one
+    "dashboard_port": 8377,     # the agents page on http://127.0.0.1:<port>; None turns it off
     "code_enabled": False,      # /code in Telegram runs a full Claude Code session on this computer
     "code_dir": None,           # folder that session works in; None means the notes folder
     "code_permission_mode": "auto",   # Claude Code permission mode for /code; auto checks risky actions first

@@ -340,6 +340,21 @@ def send(n):
     return f"Sent to {entry['to']}: {entry['subject']}"
 
 
+def send_new(to, subject, body):
+    """Send a new message to one address. Called only by approvals.py, after I typed /approve
+    on a proposal that showed me this address, subject and text. Never called by a model."""
+    to, subject, body = str(to).strip(), " ".join(str(subject).split()), str(body).strip()
+    if not re.fullmatch(r"[^@\s<>,;]+@[^@\s<>,;]+\.[^@\s<>,;]+", to):
+        raise ValueError("one plain email address is needed")
+    if not subject or not body:
+        raise ValueError("the subject or the text is empty")
+    message = email.message.EmailMessage()
+    message["To"], message["Subject"] = to, subject
+    message.set_content(body)
+    _api("POST", "/messages/send", body={"raw": base64.urlsafe_b64encode(message.as_bytes()).decode()})
+    return f"Sent to {to}: {subject}"
+
+
 def discard(n):
     entry, rest = _take(n)
     try:
