@@ -35,6 +35,7 @@ import email.utils
 import html
 import json
 import mailbox
+import os
 import pathlib
 import re
 import tarfile
@@ -69,6 +70,7 @@ def prepare(downloads, dest, keep_media=False):
     Members are written only inside `dest` (a name with `..` or a leading slash
     is refused). Photos and videos are left in the archive unless keep_media.
     Unpacking again is safe: a file already there with the same size is skipped.
+    Each file keeps the date it was last changed, which is the date search shows.
     """
     downloads, dest = pathlib.Path(downloads).expanduser(), pathlib.Path(dest).expanduser()
     archives = sorted(p for p in downloads.iterdir()
@@ -77,19 +79,20 @@ def prepare(downloads, dest, keep_media=False):
     for archive in archives:
         if archive.suffix.lower() == ".zip":
             with zipfile.ZipFile(archive) as z:
-                members = [(i.filename, i.file_size, i) for i in z.infolist() if not i.is_dir()]
+                members = [(i.filename, i.file_size, i, dt.datetime(*i.date_time).timestamp())
+                           for i in z.infolist() if not i.is_dir()]
                 opener = z.open
                 _unpack(members, opener, dest, keep_media, counts)
         else:
             with tarfile.open(archive) as t:
-                members = [(m.name, m.size, m) for m in t if m.isfile()]
+                members = [(m.name, m.size, m, m.mtime) for m in t if m.isfile()]
                 _unpack(members, t.extractfile, dest, keep_media, counts)
     return dict(counts)
 
 
 def _unpack(members, opener, dest, keep_media, counts):
     root = dest.resolve()
-    for name, size, handle in members:
+    for name, size, handle, modified in members:
         target = (dest / name).resolve()
         if root not in target.parents:
             counts["refused (outside the folder)"] += 1
@@ -98,12 +101,14 @@ def _unpack(members, opener, dest, keep_media, counts):
             counts["media left in the archive"] += 1
             continue
         if target.exists() and target.stat().st_size == size:
+            os.utime(target, (modified, modified))   # keep the date the file was last changed
             counts["already there"] += 1
             continue
         target.parent.mkdir(parents=True, exist_ok=True)
         with opener(handle) as source, open(target, "wb") as out:
             while block := source.read(1 << 20):
                 out.write(block)
+        os.utime(target, (modified, modified))
         counts["unpacked"] += 1
 
 

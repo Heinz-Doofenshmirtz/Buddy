@@ -270,5 +270,72 @@ class Improve(unittest.TestCase):
         self.assertIn("Forgotten", improve.forget(1))
 
 
+class CodeMode(BuddyCase):
+    def load(self):
+        import settings, codemode
+        importlib.reload(settings)
+        return importlib.reload(codemode)
+
+    def test_only_a_code_message_is_a_command(self):
+        codemode = self.load()
+        self.assertIsNone(codemode.command("what is on today"))
+        self.assertIsNone(codemode.command("see /code in the docs"))
+        self.assertEqual(codemode.command("/code"), ("status", ""))
+        self.assertEqual(codemode.command("/code stop"), ("stop", ""))
+        self.assertEqual(codemode.command("/code new fix the test"), ("new", "fix the test"))
+        self.assertEqual(codemode.command("/code  run the tests\nthen tell me"), ("continue", "run the tests\nthen tell me"))
+
+    def test_off_by_default_and_starts_nothing(self):
+        codemode = self.load()
+        started = []
+        config = {"code_enabled": False, "record": self.record}
+        reply = codemode.handle("/code delete everything", config, lambda m: None, popen=lambda *a, **k: started.append(a))
+        self.assertIn("off", reply)
+        self.assertEqual(started, [])
+
+    def test_runs_one_task_at_a_time_and_carries_the_session_on(self):
+        codemode = self.load()
+        import threading
+        release, sent, calls = threading.Event(), [], []
+
+        class Fake:
+            pid = 0
+            def communicate(self, timeout=None):
+                release.wait(5)
+                return json.dumps({"result": "Done.", "session_id": "abc", "total_cost_usd": 0.5, "num_turns": 3}), ""
+
+        def popen(cmd, **kwargs):
+            calls.append((cmd, kwargs))
+            return Fake()
+
+        config = {"code_enabled": True, "record": self.record, "code_dir": None, "code_permission_mode": "auto",
+                  "code_model": None, "code_timeout_minutes": 1, "code_max_per_day": 2}
+        got = threading.Event()
+        send = lambda m: (sent.append(m), got.set())
+        self.assertIn("new session", codemode.handle("/code list the notes", config, send, popen=popen))
+        self.assertIn("Still working", codemode.handle("/code another", config, send, popen=popen))
+        self.assertIn("Working on", codemode.handle("/code", config, send, popen=popen))
+        release.set()
+        self.assertTrue(got.wait(5))
+        self.assertTrue(sent[0].startswith("Done."))
+        self.assertIn("$0.50", sent[0])
+        self.assertEqual(calls[0][1]["cwd"], self.record)
+        self.assertNotIn("--resume", calls[0][0])
+        for _ in range(50):
+            if not codemode.running():
+                break
+            import time; time.sleep(0.02)
+        got.clear()
+        self.assertEqual(codemode.handle("/code and now the next", config, send, popen=popen), "On it.")
+        first = calls[0][0][calls[0][0].index("--session-id") + 1]
+        self.assertEqual(calls[1][0][calls[1][0].index("--resume") + 1], first)   # carried on
+        self.assertTrue(got.wait(5))
+        for _ in range(50):
+            if not codemode.running():
+                break
+            import time; time.sleep(0.02)
+        self.assertIn("limit", codemode.handle("/code a third", config, send, popen=popen))   # the daily cap
+
+
 if __name__ == "__main__":
     unittest.main()

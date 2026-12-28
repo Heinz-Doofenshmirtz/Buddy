@@ -20,6 +20,7 @@ import time
 import traceback
 
 import buddy
+import codemode
 import day as dayfile
 import improve
 import settings
@@ -174,6 +175,10 @@ def show_new_drafts(config, now):
 
 def handle(text, config):
     now = dt.datetime.now()
+    if codemode.command(text):   # a full session on this computer; nothing below (links, the buddy's model) sees it
+        log("code:", codemode.command(text)[0])
+        telegram.send(codemode.handle(text, config, lambda message: telegram.send(message, config), now), config)
+        return
     talk = load(TALK, None)
     if talk and talk.get("asked"):
         if rate(text, talk, config, now):

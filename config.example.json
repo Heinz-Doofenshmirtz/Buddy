@@ -18,5 +18,11 @@
   "day_starts": "04:00",
   "whisper_model": "small",
   "cookies_from_browser": null,
-  "feedback_after_minutes": 5
+  "feedback_after_minutes": 5,
+  "code_enabled": false,
+  "code_dir": null,
+  "code_permission_mode": "auto",
+  "code_model": null,
+  "code_timeout_minutes": 30,
+  "code_max_per_day": 20
 }

@@ -22,6 +22,12 @@ DEFAULTS = {
     "whisper_model": "small",   # speech-to-text model for videos: tiny, base, small, medium (bigger = slower, better)
     "cookies_from_browser": None,   # e.g. "chrome" or "safari": lets video downloads use your logged-in session
     "model": None,              # model alias for the claude CLI; None uses its default
+    "code_enabled": False,      # /code in Telegram runs a full Claude Code session on this computer
+    "code_dir": None,           # folder that session works in; None means the notes folder
+    "code_permission_mode": "auto",   # Claude Code permission mode for /code; auto checks risky actions first
+    "code_model": None,         # model alias for /code; None uses the CLI's default
+    "code_timeout_minutes": 30, # a /code task is stopped after this long
+    "code_max_per_day": 20,     # cap on /code tasks a day
 }
 
 

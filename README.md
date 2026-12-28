@@ -82,6 +82,7 @@ is read through search, never whole.
 | Resurfacing | The morning text can bring back something you saved long ago that matches today | `buddy.py` |
 | Voice messages | Speak instead of typing; transcribed on your machine | `daemon.py`, `ingest.py` |
 | Learning from ratings | Asks how it did, logs recurring tasks, keeps rules | `improve.py` |
+| Code mode | `/code <task>` runs a full Claude Code session on your computer and texts back the result. Off by default | `codemode.py` |
 | Mail | Searches and reads your Gmail, drafts replies, sends only when you type `/send` | `gmail.py` |
 | Google Takeout | Unpacks the export and reads mail, Keep, calendar, activity, Chrome, YouTube, tasks and Drive | `takeout.py` |
 | Search by meaning | Hybrid search: words (BM25) and vectors, merged by rank | `vectors.py`, `memory.py` |
@@ -126,6 +127,7 @@ Three ideas hold it together:
 | `evaluate.py` | Runs a list of questions with known answers through each search mode and prints hit@1, recall@5 and MRR@10. |
 | `adapters.py` | One function per kind of source, each yielding documents in the same shape: markdown notes, a ChatGPT export, or any folder of files (Word, PowerPoint, Excel, PDF, text). |
 | `improve.py` | Learning from your ratings. After a conversation goes quiet buddy asks for a score out of 5 and what to do differently. One small model call with no tools turns that into two lists: the tasks you ask for repeatedly (with how to do each well) and short rules. Both are added to the instructions on later messages. |
+| `codemode.py` | Code mode: a text starting with `/code` goes to a Claude Code session that can change files, run commands and use the web. One task at a time on its own thread, with a time limit and a daily cap. |
 | `ingest.py` | Turns a link into a searchable note: articles, YouTube videos, Instagram reels, X posts, PDFs. Videos become transcripts: captions when YouTube has them, otherwise the audio is downloaded (yt-dlp) and transcribed on your machine (Whisper). One extractor per source, all returning the same shape. |
 | `day.py` | The day file: calendar, to-do, running update, reflection. Unfinished to-dos carry over. Holds the four write commands. |
 | `calendar_sync.py` | Copies events from a private iCal link into the day files. |
@@ -229,6 +231,12 @@ to the evening it answers.
 - Mail: ask it about your email, or to answer one. It shows you the draft word
   for word, with who it goes to. `/send 2` sends draft 2, `/discard 2` drops
   it, `/drafts` lists what is waiting.
+- Code mode, once `"code_enabled": true` is in `config.json`: `/code fix the
+  failing test in my project` hands the task to a full Claude Code session in
+  your notes folder (or `code_dir`) and texts you the result. The next `/code`
+  carries on the same session, `/code new ...` starts a fresh one, `/code stop`
+  cancels, and `/code` alone says what is running. The buddy keeps answering
+  ordinary texts while a task runs.
 
 ## Privacy
 
@@ -249,6 +257,15 @@ Text sent to the model goes through your own Claude Code login.
   the daemon carries out without consulting the model, after showing you the
   draft from its own records. Google is asked for permission to read mail and
   to write drafts and send; not to delete or change mail.
+- Code mode is the one place a model can run commands, so it is separate from
+  everything above and off until you turn it on. It starts only from a `/code`
+  message in your own chat; nothing the buddy reads (a saved link, an email, a
+  note) can reach it, and links in a `/code` message are not fetched by the
+  buddy first. The session runs in Claude Code's `auto` permission mode, which
+  checks risky actions before they run, and is told to stop and ask before
+  anything that cannot be undone. Be clear about what this means: whoever
+  controls your Telegram account can run commands on your computer while it is
+  on. Protect the account with two-step verification, or leave code mode off.
 - An earlier version gave the model a shell limited by an allow-list of
   command prefixes. That turned out to depend on the permission mode the CLI
   happened to be running in, so it was replaced with the tool server.

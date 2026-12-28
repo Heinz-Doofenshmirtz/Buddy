@@ -136,6 +136,7 @@ def add(documents, prune_sources=()):
         row = db.execute("SELECT id, hash FROM documents WHERE source = ? AND key = ?",
                          (document["source"], document["key"])).fetchone()
         if row and row[1] == digest:
+            db.execute("UPDATE documents SET date = ? WHERE id = ?", (document["date"], row[0]))   # same text, but its date may have been corrected
             counts["unchanged"] += 1
             continue
         if row:
